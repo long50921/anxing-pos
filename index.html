@@ -2233,11 +2233,11 @@ function copyTodayOrders(){
   if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(txt).then(function(){alert('已複製今日訂單')},function(){fallbackCopy(txt)})}else fallbackCopy(txt);
 }
 function fallbackCopy(txt){var ta=document.createElement('textarea');ta.value=txt;document.body.appendChild(ta);ta.select();try{document.execCommand('copy');alert('已複製今日訂單')}catch(e){alert(txt)}document.body.removeChild(ta)}
-// ================= 交班對帳：開班對帳 + 盲結日結 =================
-// 流程（照一般門市 SOP）：
-//   開班：先看「前日打烊現金」（上一班交班實點數，自動帶入），再數今天錢箱
-//     （面額數數），POS 自動比對差額，差 0 帳平，差錢要寫差異原因才能開班。
-//   交班：先盲盤（不先看應有數），數完按「算出差額」，POS 再顯示
+// ================= 交班對帳：打烊算錢 + 盲結日結 =================
+// 流程（照一般門市 SOP，店裡只在打烊算錢）：
+//   開班：不用數錢，按一下就開。備用金自動帶入前日打烊現金（上一班交班實點數），
+//     沒有前日紀錄才手動填備用金。
+//   交班（打烊）：先盲盤（不先看應有數），數完按「算出差額」，POS 再顯示
 //     應有現金＝備用金＋現金銷售＋代收－代支－零用金支出，
 //     差額＝實點－應有，差錢要寫差異原因。交班紀錄寫進試算表「交班紀錄」
 //     分頁，也存本機，下一班開班自動帶入前日打烊現金。
@@ -2281,21 +2281,15 @@ function renderShift(){
     var lc=lastClose();
     var prevHtml;
     if(lc){
-      prevHtml='<div style="background:#eef6ff;border:1px solid #bcd6f5;border-radius:8px;padding:10px;margin-bottom:10px">前日打烊現金：<b>'+fmt(lc.actual)+'</b>（'+esc(lc.user||'')+'　'+esc(lc.time||'')+' 交班實點）</div><input id="prevCloseCash" type="hidden" value="'+lc.actual+'">';
+      prevHtml='<div style="background:#eef6ff;border:1px solid #bcd6f5;border-radius:8px;padding:10px;margin-bottom:10px">開班備用金：<b>'+fmt(lc.actual)+'</b>（前日打烊現金，'+esc(lc.user||'')+'　'+esc(lc.time||'')+' 交班實點）</div><input id="prevCloseCash" type="hidden" value="'+lc.actual+'"><input id="shiftCash" type="hidden" value="'+lc.actual+'">';
     }else{
-      prevHtml='<div class="note" style="margin-bottom:10px">無前日交班紀錄，請手動填寫前日打烊現金。</div><label>前日打烊現金</label><input id="prevCloseCash" type="number" value="0" style="max-width:160px" oninput="updateShiftCash()">';
+      prevHtml='<div class="note" style="margin-bottom:10px">無前日交班紀錄，請填開班備用金。</div><label>開班備用金</label><input id="shiftCash" type="number" value="0" style="max-width:160px"><input id="prevCloseCash" type="hidden" value="0">';
     }
     body.innerHTML='<label>收銀員</label><input id="shiftUser" placeholder="例如：龍龍">'
       +prevHtml
-      +'<label>數今天錢箱（每個面額填幾個，例如 1000 元有 5 張填 5，不要填金額）</label><div>'+denomRows('shiftDenomQty','updateShiftCash()')+'</div>'
-      +'<div style="display:flex;justify-content:space-between;margin-top:12px;font-size:20px">實點備用金<b id="shiftCashTotal">$0</b></div>'
-      +'<div id="openDiffBox" style="margin-top:10px"></div>'
-      +'<div id="openReasonBox" style="display:none;margin-top:10px"><label>差異原因（差錢必填）</label><select id="openReason" style="width:100%;padding:10px;font-size:16px">'+CLOSE_REASONS.map(function(r){return '<option value="'+r+'">'+(r||'請選擇')+'</option>'}).join('')+'</select><label style="margin-top:8px">備註</label><input id="openNote" placeholder="例如：昨晚少找客人 100 元"></div>'
-      +'<input id="shiftCash" type="hidden" value="0">'
       +'<div class="btnrow" style="display:flex;gap:8px;margin-top:14px"><button style="flex:1;padding:14px;font-size:17px;background:#2fd6a3;color:#053b2a" onclick="openShift()">開班</button></div>'
-      +'<div class="note">還沒開班，請先開班再結帳。開班後錢箱就歸這位收銀員，差額會記在交班紀錄裡。</div>'
+      +'<div class="note">開班不用數錢，按一下就開，備用金就是上面那筆前日打烊現金。錢只在打烊交班時數。</div>'
       +closeHistoryHtml();
-    updateShiftCash();
     if(!lc&&!window._lastCloseFetched){window._lastCloseFetched=true;fetchLastClose(function(){renderShift()})}
     return;
   }
@@ -2395,14 +2389,7 @@ function openShift(){
   var u=$('shiftUser').value.trim()||'收銀員';
   var c=Number($('shiftCash').value)||0;
   var prev=Number(($('prevCloseCash')||{}).value)||0;
-  var diff=c-prev;
-  var reason='';
-  if(diff!==0){
-    reason=(($('openReason')||{}).value||'').trim();
-    if(!reason){alert('開班差 '+fmt(diff)+'，請先選差異原因。');return}
-  }
-  var note=(($('openNote')||{}).value||'').trim();
-  lsSet('anx_shift',{user:u,cash:c,time:timeStr(),prevClose:prev,openDiff:diff,openReason:reason,openNote:note});
+  lsSet('anx_shift',{user:u,cash:c,time:timeStr(),prevClose:prev,openDiff:0,openReason:'',openNote:''});
   window._closeCounted=null;
   renderShift();
 }
