@@ -97,8 +97,9 @@ th{color:#64748b}
 .receipt .b{font-weight:700}
 @media(max-width:760px){
 .pos{flex-direction:row;gap:6px}
-.left,.right{padding:8px;min-width:0}
-.left{flex:1.1}
+.left,.right{padding:6px;min-width:0}
+.left{flex:1}
+.right{flex:1.15}
 .right{position:static}
 .left h2,.right h2{font-size:17px}
 .catbar{grid-template-columns:repeat(2,1fr);gap:6px}
@@ -110,7 +111,9 @@ th{color:#64748b}
 .prod small{font-size:11px}
 .topbar button{font-size:15px;padding:10px 4px;min-width:0}
 .tot .big{font-size:20px}
-.paymethods button,.cashbtns button{padding:10px 6px;font-size:14px}
+.paymethods{display:grid;grid-template-columns:repeat(2,1fr)}
+.cashbtns{display:grid;grid-template-columns:repeat(3,1fr)}
+.paymethods button,.cashbtns button{padding:10px 2px;font-size:14px;width:100%;min-width:0;white-space:nowrap}
 .actbtn{flex:1 1 40%;font-size:14px}
 .bigbtn{font-size:19px;padding:14px}
 .bottomnav button{font-size:16px;padding:12px 2px}
