@@ -2009,15 +2009,18 @@ function openNickname(){
 function searchNickname(){
   var q=($('nickInput').value||'').trim();if(!q){alert('請輸入暱稱');return}
   var box=$('nickResult');box.innerHTML='<div class="note">搜尋中…</div>';
-  var url='https://docs.google.com/spreadsheets/d/'+GROUP_SHEET_ID+'/gviz/tq?tqx=out:csv&headers=1&sheet='+encodeURIComponent('團購登記表');
-  fetch(url).then(function(r){if(!r.ok)throw new Error('讀取失敗 '+r.status);return r.text()}).then(function(txt){
-    var rows=parseCSV(txt);var head=rows[0]||[];
+  // 改走 Apps Script 讀整張團購登記表：團購表平常用篩選器在看，
+  // 直接用 gviz 抓只會拿到篩選後看得到的列，Apps Script 讀不受篩選器影響。
+  var url=APPS_SCRIPT_URL+'?action=nicknames';
+  fetch(url).then(function(r){if(!r.ok)throw new Error('讀取失敗 '+r.status);return r.json()}).then(function(d){
+    if(!d.ok)throw new Error(d.error||'讀取失敗');
+    var rows=d.rows||[];
     var found={};
-    for(var i=1;i<rows.length;i++){
+    for(var i=0;i<rows.length;i++){
       var r=rows[i];if(!r||!r[2])continue;
-      var nick=r[2];
+      var nick=String(r[2]);
       if(nick.indexOf(q)<0)continue;
-      var status=(r[0]||'').toUpperCase();
+      var status=String(r[0]||'').toUpperCase();
       if(status==='TRUE'||status.indexOf('已取')>=0)continue; // 已取貨略過
       if(!found[nick])found[nick]=[];
       if(r[3])found[nick].push({name:r[3],qty:Number(r[4])||1,price:parseNum(r[5])});
