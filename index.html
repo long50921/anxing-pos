@@ -2244,7 +2244,7 @@ function fallbackCopy(txt){var ta=document.createElement('textarea');ta.value=tx
 var DENOMS=[2000,1000,500,100,50,10,5,1];
 var CLOSE_REASONS=['','找錯錢','付款方式按錯','代墊未登記','錢箱現金被動用','其他'];
 function denomRows(cls,oninput){
-  return DENOMS.map(function(d){return '<div style="display:flex;align-items:center;gap:8px;margin-top:6px"><span style="flex:0 0 80px;font-size:17px">'+d+' 元</span><input type="number" class="'+cls+'" data-denom="'+d+'" value="0" min="0" style="flex:1;margin:0" oninput="'+oninput+'"><span style="flex:0 0 24px;text-align:center;font-size:17px">個</span><b style="flex:0 0 90px;text-align:right" id="'+cls+'Sub'+d+'">$0</b></div>'}).join('');
+  return DENOMS.map(function(d){return '<div style="display:flex;align-items:center;gap:8px;margin-top:6px"><span style="flex:0 0 80px;font-size:17px">'+d+' 元</span><input type="number" class="'+cls+'" data-denom="'+d+'" value="0" min="0" style="flex:0 0 80px;margin:0" oninput="'+oninput+'"><span style="flex:0 0 24px;text-align:center;font-size:17px">個</span><b style="flex:0 0 90px;text-align:right" id="'+cls+'Sub'+d+'">$0</b></div>'}).join('');
 }
 function denomTotal(cls){
   var total=0;
@@ -2283,7 +2283,7 @@ function renderShift(){
     if(lc){
       prevHtml='<div style="background:#eef6ff;border:1px solid #bcd6f5;border-radius:8px;padding:10px;margin-bottom:10px">前日打烊現金：<b>'+fmt(lc.actual)+'</b>（'+esc(lc.user||'')+'　'+esc(lc.time||'')+' 交班實點）</div><input id="prevCloseCash" type="hidden" value="'+lc.actual+'">';
     }else{
-      prevHtml='<div class="note" style="margin-bottom:10px">無前日交班紀錄，請手動填寫前日打烊現金。</div><label>前日打烊現金</label><input id="prevCloseCash" type="number" value="0" oninput="updateShiftCash()">';
+      prevHtml='<div class="note" style="margin-bottom:10px">無前日交班紀錄，請手動填寫前日打烊現金。</div><label>前日打烊現金</label><input id="prevCloseCash" type="number" value="0" style="max-width:160px" oninput="updateShiftCash()">';
     }
     body.innerHTML='<label>收銀員</label><input id="shiftUser" placeholder="例如：龍龍">'
       +prevHtml
