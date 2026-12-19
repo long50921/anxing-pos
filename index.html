@@ -52,6 +52,8 @@ h1{font-size:22px;text-align:center;padding:12px 0 4px}
 .cashbtns button{background:#fff;color:#1c2733;padding:12px 16px;font-size:17px;border:2px solid #cbd5e1}
 .bigbtn{width:100%;padding:16px;font-size:22px;font-weight:900;background:#1e8e6e;color:#fff;margin-top:10px}
 .bigbtn.gold{background:#f5c86e;color:#3a2a00}
+.actrow{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap}
+.actbtn{flex:1 1 0;min-width:0;white-space:nowrap;padding:12px 4px;font-size:16px;font-weight:700;background:#f5c86e;color:#3a2a00;border-radius:14px}
 .bigbtn:disabled{opacity:.45}
 .note{font-size:13px;color:#475569;margin-top:8px;line-height:1.5}
 .bottomnav{background:#123f3e;display:flex;gap:8px;padding:10px;position:sticky;bottom:0}
@@ -132,11 +134,11 @@ th{color:#64748b}
       <input id="orderNote" placeholder="例如：客人要代烤、不要辣…">
       <label class="checkline"><input type="checkbox" id="noPrint"> 不印收據</label>
       <button class="bigbtn" id="checkoutBtn" onclick="doCheckout()">確認結帳</button>
-      <div style="display:flex;gap:8px;margin-top:8px">
-        <button class="bigbtn gold" style="flex:1" onclick="openExchange()">換貨</button>
-        <button class="bigbtn gold" style="flex:1" onclick="openReprint()">補印收據</button>
-        <button class="bigbtn gold" style="flex:1" onclick="openVoid()">單據作廢</button>
-        <button class="bigbtn gold" style="flex:1" onclick="openDrawer()">開錢櫃</button>
+      <div class="actrow">
+        <button class="actbtn" onclick="openExchange()">換貨</button>
+        <button class="actbtn" onclick="openReprint()">補印收據</button>
+        <button class="actbtn" onclick="openVoid()">單據作廢</button>
+        <button class="actbtn" onclick="openDrawer()">開錢櫃</button>
       </div>
       <div class="note" id="syncNote"></div>
     </div>
