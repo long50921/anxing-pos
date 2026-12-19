@@ -2242,7 +2242,7 @@ function renderShift(){
   var expenses=lsGet('anx_expenses',[]);var exp=0;expenses.forEach(function(e){exp+=e.amt});
   var body=$('shiftBody');
   if(!shift){
-    body.innerHTML='<label>收銀員</label><input id="shiftUser" placeholder="例如：龍龍"><label>開班備用金</label><input id="shiftCash" type="number" value="0"><div class="note" style="margin-top:6px">點面額累加，備用金總計：<b id="shiftCashTotal">$0</b></div><div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px">'+[1,5,10,50,100,500,1000,2000].map(function(d){return '<button type="button" style="flex:1 0 20%;padding:12px 0;font-size:17px" onclick="addShiftCash('+d+')">'+d+'</button>'}).join('')+'<button type="button" style="flex:1 0 20%;padding:12px 0;font-size:17px" onclick="addShiftCash(0)">清除</button></div><div class="btnrow" style="display:flex;gap:8px;margin-top:14px"><button style="flex:1;padding:14px;font-size:17px;background:#2fd6a3;color:#053b2a" onclick="openShift()">開班</button></div><div class="note">還沒開班，請先開班再結帳。</div>';
+    body.innerHTML='<label>收銀員</label><input id="shiftUser" placeholder="例如：龍龍"><label>開班備用金（每個面額填幾個）</label><div>'+[2000,1000,500,100,50,10,5,1].map(function(d){return '<div style="display:flex;align-items:center;gap:8px;margin-top:6px"><span style="flex:0 0 80px;font-size:17px">'+d+' 元</span><input type="number" class="shiftDenomQty" data-denom="'+d+'" value="0" min="0" style="flex:1;margin:0" oninput="updateShiftCash()"><span style="flex:0 0 24px;text-align:center;font-size:17px">個</span><b style="flex:0 0 90px;text-align:right" id="shiftSub'+d+'">$0</b></div>'}).join('')+'</div><div style="display:flex;justify-content:space-between;margin-top:12px;font-size:20px">備用金總計<b id="shiftCashTotal">$0</b></div><input id="shiftCash" type="hidden" value="0"><div class="btnrow" style="display:flex;gap:8px;margin-top:14px"><button style="flex:1;padding:14px;font-size:17px;background:#2fd6a3;color:#053b2a" onclick="openShift()">開班</button></div><div class="note">還沒開班，請先開班再結帳。</div>';
     return;
   }
   var expected=shift.cash+cash+agIn-agOut-exp;
@@ -2257,11 +2257,16 @@ function renderShift(){
     +'<div style="display:flex;gap:8px;margin-top:14px"><button style="flex:1;padding:14px;font-size:17px;background:#f5c86e;color:#3a2a00" onclick="closeShift()">交班日結</button></div>'
     +'<div class="note">作廢的訂單會保留紀錄、營業額歸 0。交班後本班紀錄會保留在今日報表。</div>';
 }
-function addShiftCash(d){
-  var inp=$('shiftCash');if(!inp)return;
-  var v=d===0?0:(Number(inp.value)||0)+d;
-  inp.value=v;
-  var t=$('shiftCashTotal');if(t)t.textContent=fmt(v);
+function updateShiftCash(){
+  var total=0;
+  document.querySelectorAll('.shiftDenomQty').forEach(function(inp){
+    var d=Number(inp.getAttribute('data-denom'))||0;
+    var q=Math.max(0,Number(inp.value)||0);
+    var sub=d*q;total+=sub;
+    var s=$('shiftSub'+d);if(s)s.textContent=fmt(sub);
+  });
+  var hid=$('shiftCash');if(hid)hid.value=total;
+  var t=$('shiftCashTotal');if(t)t.textContent=fmt(total);
 }
 function openShift(){
   var u=$('shiftUser').value.trim()||'收銀員';var c=Number($('shiftCash').value)||0;
