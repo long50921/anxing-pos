@@ -6,7 +6,7 @@
 <title>安星中港店 POS（GitHub 版）</title>
 <style>
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
-body{font-family:"PingFang TC","Microsoft JhengHei",Arial,sans-serif;background:#f1f4f7;color:#1c2733;min-height:100vh}
+body{font-family:"PingFang TC","Microsoft JhengHei",Arial,sans-serif;background:#f1f4f7;color:#1c2733;min-height:100vh;overflow-x:hidden}
 button{font-family:inherit;cursor:pointer;border:none;border-radius:14px}
 input,select,textarea{font-family:inherit;border-radius:10px;border:2px solid #cbd5e1; padding:10px;font-size:16px;background:#fff;color:#1c2733;width:100%}
 h1{font-size:22px;text-align:center;padding:12px 0 4px}
@@ -17,12 +17,12 @@ h1{font-size:22px;text-align:center;padding:12px 0 4px}
 .view{display:none;padding:10px}
 .view.on{display:block}
 /* 收銀兩欄 */
-.pos{display:flex;gap:10px;align-items:flex-start}
+.pos{display:flex;gap:12px;align-items:flex-start;max-width:1400px;margin:0 auto}
 .left{flex:1.15;background:#e8f5ec;border-radius:16px;padding:12px;min-width:0}
 .right{flex:1;background:#e6eefc;border-radius:16px;padding:12px;min-width:0;position:sticky;top:8px}
 .left h2,.right h2{font-size:20px;margin-bottom:8px}
-.catbar{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
-.catbar button{background:#fff;color:#1c2733;padding:10px 14px;font-size:16px;font-weight:700;border:2px solid #e8862e}
+.catbar{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:10px 0}
+.catbar button{background:#fff;color:#1c2733;padding:10px 4px;font-size:16px;font-weight:700;border:2px solid #e8862e;width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .catbar button.sel{background:#123f3e;color:#fff;outline:none}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;max-height:62vh;overflow:auto}
 .prod{background:#fff;border:1px solid #b7dcc7;border-radius:12px;padding:10px;text-align:left;color:#1c2733}
@@ -87,6 +87,20 @@ th{color:#64748b}
 .sheet .btnrow button.grey{background:#94a3b8;color:#fff}
 .checkline{display:flex;gap:8px;align-items:center;background:#eaf2fd;border-radius:10px;padding:10px;margin-top:8px;cursor:pointer}
 .checkline input{width:22px;height:22px;flex:none}
+/* 收據 */
+.receipt{background:#fff;color:#000;width:80mm;margin:0 auto;padding:10px 8px;font-size:13px;line-height:1.45}
+.receipt.w58{width:58mm;font-size:12px}
+.receipt h3{text-align:center;font-size:17px}
+.receipt .c{text-align:center}
+.receipt hr{border:none;border-top:1px dashed #000;margin:6px 0}
+.receipt .r{display:flex;justify-content:space-between}
+.receipt .b{font-weight:700}
+@media(max-width:760px){.pos{flex-direction:column}.right{position:static}.grid{max-height:44vh}.actbtn{flex:1 1 40%}.catbar{grid-template-columns:repeat(3,1fr)}}
+@media print{
+  body *{visibility:hidden !important}
+  #printArea,#printArea *{visibility:visible !important}
+  #printArea{position:absolute;left:0;top:0;width:100%}
+}
 </style>
 </head>
 <body>
