@@ -2287,7 +2287,7 @@ function renderShift(){
     }
     body.innerHTML='<label>收銀員</label><input id="shiftUser" placeholder="例如：龍龍">'
       +prevHtml
-      +'<label>數今天錢箱（每個面額填幾個）</label><div>'+denomRows('shiftDenomQty','updateShiftCash()')+'</div>'
+      +'<label>數今天錢箱（每個面額填幾個，例如 1000 元有 5 張填 5，不要填金額）</label><div>'+denomRows('shiftDenomQty','updateShiftCash()')+'</div>'
       +'<div style="display:flex;justify-content:space-between;margin-top:12px;font-size:20px">實點備用金<b id="shiftCashTotal">$0</b></div>'
       +'<div id="openDiffBox" style="margin-top:10px"></div>'
       +'<div id="openReasonBox" style="display:none;margin-top:10px"><label>差異原因（差錢必填）</label><select id="openReason" style="width:100%;padding:10px;font-size:16px">'+CLOSE_REASONS.map(function(r){return '<option value="'+r+'">'+(r||'請選擇')+'</option>'}).join('')+'</select><label style="margin-top:8px">備註</label><input id="openNote" placeholder="例如：昨晚少找客人 100 元"></div>'
@@ -2305,7 +2305,7 @@ function renderShift(){
     body.innerHTML='<table>'
       +'<tr><th>班別</th><td>'+esc(shift.user)+'　'+esc(shift.time)+'</td></tr>'
       +'<tr><th>開班備用金</th><td>'+fmt(shift.cash)+'</td></tr></table>'
-      +'<div class="note" style="margin:10px 0">交班先盲盤：先數錢箱裡實際有多少錢，不要先看系統應有數，數完再按「算出差額」。</div>'
+      +'<div class="note" style="margin:10px 0">交班先盲盤：先數錢箱裡實際有多少錢，不要先看系統應有數，數完再按「算出差額」。每格填張數就好，例如 1000 元有 5 張填 5，不要填 5000。</div>'
       +'<label>數錢箱（每個面額填幾個）</label><div>'+denomRows('closeDenomQty','updateCloseCash()')+'</div>'
       +'<div style="display:flex;justify-content:space-between;margin-top:12px;font-size:20px">實點現金<b id="closeCashTotal">$0</b></div>'
       +'<div style="display:flex;gap:8px;margin-top:14px"><button style="flex:1;padding:14px;font-size:17px;background:#f5c86e;color:#3a2a00" onclick="calcCloseDiff()">算出差額</button></div>'
@@ -2356,7 +2356,17 @@ function updateCloseCash(){
   var t=$('closeCashTotal');if(t)t.textContent=fmt(total);
 }
 function calcCloseDiff(){
-  window._closeCounted=denomTotal('closeDenomQty');
+  var counted=denomTotal('closeDenomQty');
+  var shift=lsGet('anx_shift',null);
+  var nums=shiftNumbers();
+  var expected=shift?shift.cash+nums.cash+nums.agIn-nums.agOut-nums.exp:0;
+  if(counted>0&&counted-expected>50000&&counted>expected*10){
+    alert('實點現金 '+fmt(counted)+'，比應有現金 '+fmt(expected)+' 多太多，應該是把金額填成張數了。1000 元有 5 張就填 5，不是填 5000。請按確定後重新數一次。');
+    window._closeCounted=null;
+    renderShift();
+    return;
+  }
+  window._closeCounted=counted;
   renderShift();
 }
 function recountClose(){
