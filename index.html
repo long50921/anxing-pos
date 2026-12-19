@@ -2332,10 +2332,28 @@ function closeHistoryHtml(){
   var h=lsGet('anx_close_history',[]);
   if(!h.length)return '';
   var html='<h3 style="margin-top:18px">最近交班紀錄</h3><table>';
-  h.slice(0,5).forEach(function(r){
-    html+='<tr><th>'+esc(r.time||'')+'</th><td>'+esc(r.user||'')+'　應有 '+fmt(r.expected)+'　實點 '+fmt(r.actual)+'　<b style="color:'+(r.diff===0?'#0a7d4f':'#c81e1e')+'">'+(r.diff===0?'帳平':(r.diff>0?'溢收 +'+fmt(r.diff):'短少 '+fmt(r.diff)))+'</b>'+(r.reason?'　'+esc(r.reason):'')+'</td></tr>';
+  h.slice(0,5).forEach(function(r,i){
+    html+='<tr><th>'+esc(r.time||'')+'</th><td>'+esc(r.user||'')+'　應有 '+fmt(r.expected)+'　實點 '+fmt(r.actual)+'　<b style="color:'+(r.diff===0?'#0a7d4f':'#c81e1e')+'">'+(r.diff===0?'帳平':(r.diff>0?'溢收 +'+fmt(r.diff):'短少 '+fmt(r.diff)))+'</b>'+(r.reason?'　'+esc(r.reason):'')+'</td><td style="width:34px"><button style="padding:6px 10px;font-size:16px" onclick="deleteCloseHistory('+i+')">✕</button></td></tr>';
   });
-  return html+'</table>';
+  return html+'</table><button style="margin-top:10px;padding:10px 14px;font-size:15px" onclick="clearLocalClose()">清除本機交班紀錄</button>';
+}
+function deleteCloseHistory(i){
+  var h=lsGet('anx_close_history',[]);
+  var removed=h.splice(i,1)[0];
+  lsSet('anx_close_history',h);
+  if(i===0&&removed){
+    var lc=lsGet('anx_last_close',null);
+    if(lc&&lc.time===removed.time&&lc.actual===removed.actual)lsSet('anx_last_close',null);
+  }
+  renderShift();
+}
+function clearLocalClose(){
+  if(!confirm('確定清除這台裝置上的交班紀錄嗎？試算表那邊已經清掉了，這是清手機／電腦裡留的，清除後開班要手動填前日打烊現金。'))return;
+  lsSet('anx_last_close',null);
+  lsSet('anx_close_history',[]);
+  window._closeCounted=null;
+  window._closeFetched=false;
+  renderShift();
 }
 function updateShiftCash(){
   var total=denomTotal('shiftDenomQty');
