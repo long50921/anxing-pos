@@ -203,6 +203,21 @@ th{color:#64748b}
   <div id="reportBody"></div>
   <h2 style="font-size:20px;margin-top:16px">訂單紀錄</h2>
   <div id="orderList"></div>
+  <h2 style="font-size:20px;margin-top:16px">查舊訂單</h2>
+  <div class="note">查本機與試算表全部訂單。第一次查詢會先從試算表讀取，之後會記住，點「重新讀取」才再讀一次。</div>
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0">
+    <div><div style="font-size:14px;color:#475569">開始日期</div><input id="oldFrom" type="date"></div>
+    <div><div style="font-size:14px;color:#475569">結束日期</div><input id="oldTo" type="date"></div>
+  </div>
+  <div style="display:flex;gap:8px;margin:10px 0">
+    <input id="oldId" placeholder="訂單編號，例如 #0001">
+    <input id="oldCustomer" placeholder="客人暱稱">
+  </div>
+  <div style="display:flex;gap:8px;margin-bottom:10px">
+    <button style="flex:1;padding:14px;font-size:17px;background:#2fd6a3;color:#053b2a" onclick="searchOldOrders(false)">搜尋舊訂單</button>
+    <button style="flex:1;padding:14px;font-size:17px;background:#f5c86e;color:#3a2a00" onclick="searchOldOrders(true)">重新讀取試算表</button>
+  </div>
+  <div id="oldOrderResults"></div>
 </div>
 
 <!-- 交班 -->
@@ -2120,6 +2135,89 @@ function loadReport(fromSheet){
     render(merged);
   }).catch(function(e){body.innerHTML+='<div class="note">試算表讀取失敗：'+esc(e.message)+'（只顯示本機紀錄）</div>'});
 }
+// ================= 查舊訂單 =================
+var sheetOrdersCache=null;
+// 試算表「結帳紀錄」是一單多列（每列一個品項），按訂單編號＋時間併回一單
+function sheetRowsToOrders(rows){
+  var byKey={},list=[];
+  for(var i=1;i<rows.length;i++){
+    var r=rows[i];if(!r||!r[0])continue;
+    var key=r[0]+'|'+(r[1]||'');
+    var o=byKey[key];
+    if(!o){
+      o={id:r[0],time:r[1]||'',date:(r[1]||'').split(' ')[0],customer:r[2]||'',
+        items:[],sub:0,orderDiscAmt:Number(r[7])||0,total:Number(r[8])||0,
+        payMethod:r[9]||'',tendered:Number(r[10])||0,change:Number(r[11])||0,
+        note:r[12]||'',fromSheet:true,voided:false};
+      byKey[key]=o;list.push(o);
+    }
+    var qty=Number(r[4])||0,price=Number(r[5])||0;
+    o.items.push({name:r[3]||'',qty:qty,price:price,unitPrice:price,origPrice:price});
+    o.sub+=qty*price;
+  }
+  return list;
+}
+function loadSheetOrders(force,cb){
+  if(sheetOrdersCache&&!force){cb(sheetOrdersCache);return}
+  var url='https://docs.google.com/spreadsheets/d/'+ORDER_SHEET_ID+'/gviz/tq?tqx=out:csv&headers=1&sheet='+encodeURIComponent('結帳紀錄');
+  fetch(url).then(function(r){return r.text()}).then(function(txt){
+    sheetOrdersCache=sheetRowsToOrders(parseCSV(txt));cb(sheetOrdersCache);
+  }).catch(function(e){cb(null,e)});
+}
+// 本機優先、試算表補齊；同一訂單編號＋時間只留一筆（不同裝置可能編號重複，用時間區分）
+function mergeAllOrders(sheetOrders){
+  var local=lsGet('anx_orders',[]).filter(function(o){return !o.voided});
+  var seen={},out=[];
+  local.forEach(function(o){var k=o.id+'|'+(o.time||'');if(!seen[k]){seen[k]=true;out.push(o)}});
+  (sheetOrders||[]).forEach(function(o){var k=o.id+'|'+(o.time||'');if(!seen[k]){seen[k]=true;out.push(o)}});
+  out.sort(function(a,b){return String(b.time).localeCompare(String(a.time))});
+  return out;
+}
+function searchOldOrders(force){
+  var box=$('oldOrderResults');
+  var fromEl=$('oldFrom'),toEl=$('oldTo');
+  if(!fromEl.value){var d=new Date();d.setDate(d.getDate()-30);fromEl.value=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
+  if(!toEl.value){toEl.value=todayStr().replace(/\//g,'-')}
+  var from=fromEl.value.replace(/-/g,'/'),to=toEl.value.replace(/-/g,'/');
+  var idQ=($('oldId').value||'').trim().replace(/^#/,'').toLowerCase();
+  var custQ=($('oldCustomer').value||'').trim().toLowerCase();
+  box.innerHTML='<div class="note">查詢中…</div>';
+  loadSheetOrders(force,function(sheetOrders,err){
+    var res=mergeAllOrders(sheetOrders).filter(function(o){
+      if(from&&o.date<from)return false;
+      if(to&&o.date>to)return false;
+      if(idQ&&String(o.id).replace(/^#/,'').toLowerCase().indexOf(idQ)<0)return false;
+      if(custQ&&(o.customer||'').toLowerCase().indexOf(custQ)<0)return false;
+      return true;
+    });
+    var html='<div class="note">共 '+res.length+' 筆'+(err?'（試算表讀取失敗，只顯示本機紀錄）':'（本機＋試算表）')+'。</div>';
+    html+=res.length?res.map(function(o){
+      return '<div class="checkline" onclick="showOldOrderDetail(\''+esc(o.id)+'|'+esc(o.time)+'\')"><span style="flex:1">'+esc(o.id)+'　'+esc(o.time)+'　'+esc(o.customer||'')+'　'+o.items.length+' 項　'+fmt(o.total)+'　'+esc(o.payMethod)+'</span><span>明細 ›</span></div>';
+    }).join(''):'<div class="note">沒有符合的訂單。</div>';
+    box.innerHTML=html;
+  });
+}
+function findMergedOrder(key){
+  var all=mergeAllOrders(sheetOrdersCache);
+  for(var i=0;i<all.length;i++){if(all[i].id+'|'+all[i].time===key)return all[i]}
+  return null;
+}
+function showOldOrderDetail(key){
+  var o=findMergedOrder(key);if(!o)return;
+  var rows=o.items.map(function(it){return '<tr><td>'+esc(it.name)+'</td><td>'+it.qty+'</td><td>'+fmt(it.price)+'</td><td>'+fmt(it.price*it.qty)+'</td></tr>'}).join('');
+  openModal('<h2>訂單 '+esc(o.id)+'<button class="close" onclick="closeModal()">關閉</button></h2>'
+    +'<div>'+esc(o.time)+'　客人：'+esc(o.customer||'—')+'</div>'
+    +'<table><tr><th>品項</th><th>數量</th><th>單價</th><th>小計</th></tr>'+rows+'</table>'
+    +'<div class="tot"><div class="line"><span>小計</span><span>'+fmt(o.sub)+'</span></div>'
+    +(o.orderDiscAmt?'<div class="line"><span>折扣</span><span>-$'+Math.round(o.orderDiscAmt).toLocaleString('en-US')+'</span></div>':'')
+    +'<div class="line big"><span>應付</span><span>'+fmt(o.total)+'</span></div></div>'
+    +'<div>付款方式：'+esc(o.payMethod)+'</div>'
+    +(o.payMethod==='現金'?'<div>收現 '+fmt(o.tendered)+'　找零 '+fmt(o.change)+'</div>':'')
+    +(o.note?'<div>備註：'+esc(o.note)+'</div>':'')
+    +'<div class="btnrow"><button onclick="reprintOldOrder(\''+esc(o.id)+'|'+esc(o.time)+'\')">補印收據</button><button class="grey" onclick="closeModal()">關閉</button></div>');
+}
+function reprintOldOrder(key){var o=findMergedOrder(key);if(o)showReceipt(o)}
+
 function copyTodayOrders(){
   var orders=localTodayOrders();
   if(!orders.length){alert('今天還沒有訂單');return}

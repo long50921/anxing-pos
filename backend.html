@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>安星中港店 POS 後台</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+body{font-family:"PingFang TC","Microsoft JhengHei",Arial,sans-serif;background:#f1f4f7;color:#1c2733;min-height:100vh;overflow-x:hidden}
+button{font-family:inherit;cursor:pointer;border:none;border-radius:14px}
+input,select{font-family:inherit;border-radius:10px;border:2px solid #cbd5e1;padding:10px;font-size:16px;background:#fff;color:#1c2733;width:100%}
+h1{font-size:22px;text-align:center;padding:12px 0 4px}
+.sub{text-align:center;color:#64748b;font-size:13px;padding-bottom:10px}
+.sub a{color:#123f3e}
+.topbar{background:#fff;padding:10px;display:flex;gap:10px;flex-wrap:wrap;position:sticky;top:0;z-index:10}
+.topbar button{flex:1;min-width:100px;padding:14px 8px;font-size:18px;font-weight:700;background:#123f3e;color:#fff}
+.topbar button.sel{background:#f5c86e;color:#3a2a00}
+.wrap{max-width:1100px;margin:0 auto;padding:10px}
+.view{display:none}
+.view.on{display:block}
+.card{background:#fff;border:1px solid #dbe3ea;border-radius:16px;padding:14px;margin-bottom:12px}
+.card.green{background:#e8f5ec}
+.card.blue{background:#e6eefc}
+h2{font-size:20px;margin-bottom:8px}
+.note{font-size:13px;color:#475569;margin-top:8px;line-height:1.5}
+table{width:100%;border-collapse:collapse;font-size:15px;margin-top:8px}
+th,td{border-bottom:1px solid #dbe3ea;padding:8px 4px;text-align:left}
+th{color:#64748b}
+td.num,th.num{text-align:right}
+.big{font-size:20px;font-weight:900}
+.btnrow{display:flex;gap:8px;margin-top:10px}
+.btnrow button{flex:1;padding:14px;font-size:17px;font-weight:700;background:#2fd6a3;color:#053b2a}
+.btnrow button.gold{background:#f5c86e;color:#3a2a00}
+.btnrow button.grey{background:#94a3b8;color:#fff}
+.rankbtns{display:flex;gap:8px;margin:10px 0}
+.rankbtns button{flex:1;padding:12px;font-size:16px;font-weight:700;background:#e2e8f0;color:#1c2733}
+.rankbtns button.sel{background:#123f3e;color:#fff}
+.stockrow{display:flex;gap:8px;align-items:center;padding:10px 0;border-bottom:1px solid #dbe3ea}
+.stockrow .nm{flex:1;min-width:0}
+.stockrow .nm b{display:block;font-size:15px}
+.stockrow .nm small{color:#64748b;font-size:12px}
+.stockrow input{width:90px;text-align:center;flex:none}
+.stockrow button{flex:none;padding:10px 14px;font-size:15px;font-weight:700;background:#2fd6a3;color:#053b2a}
+.stockrow button.saved{background:#94a3b8;color:#fff}
+@media(max-width:760px){.topbar button{font-size:15px;padding:10px 4px;min-width:0}}
+</style>
+</head>
+<body>
+<h1>安星中港店 POS 後台</h1>
+<div class="sub"><a href="index.html">← 回 POS 收銀</a>　資料來源：結帳紀錄試算表（只讀取，月報表與排行不寫入）</div>
+<div class="topbar">
+  <button class="sel" onclick="showTab('month',this)">月報表</button>
+  <button onclick="showTab('rank',this)">商品銷售排行</button>
+  <button onclick="showTab('stock',this)">庫存管理</button>
+</div>
+<div class="wrap">
+
+  <div id="tab-month" class="view on">
+    <div class="card green">
+      <h2>月報表</h2>
+      <div style="display:flex;gap:8px;align-items:center">
+        <input id="monthPicker" type="month" value="2026-12" style="flex:1">
+        <button style="flex:none;padding:12px 18px;font-size:16px;font-weight:700;background:#2fd6a3;color:#053b2a" onclick="loadOrders(true,renderMonth)">重新讀取</button>
+      </div>
+      <div id="monthBody"><div class="note">讀取中…</div></div>
+    </div>
+  </div>
+
+  <div id="tab-rank" class="view">
+    <div class="card blue">
+      <h2>商品銷售排行　<span id="rankMonthLabel" style="font-size:16px;color:#475569"></span></h2>
+      <div class="rankbtns">
+        <button id="rankByQty" class="sel" onclick="renderRank('qty')">依銷售數量</button>
+        <button id="rankByAmt" onclick="renderRank('amt')">依銷售金額</button>
+      </div>
+      <div id="rankBody"><div class="note">讀取中…</div></div>
+    </div>
+  </div>
+
+  <div id="tab-stock" class="view">
+    <div class="card">
+      <h2>庫存管理</h2>
+      <div class="note">庫存存在結帳紀錄試算表的「庫存」分頁（商品編號、商品名稱、庫存）。改數量後按「儲存」，會寫進試算表；同一商品只會更新那一列，不會重複新增。注意：Apps Script 重新部署後儲存才會生效，部署前按儲存會顯示錯誤。</div>
+      <div style="margin:10px 0"><input id="stockSearch" placeholder="搜尋商品名稱、編號" oninput="renderStockList()"></div>
+      <div id="stockBody"><div class="note">讀取中…</div></div>
+    </div>
+  </div>
+
+</div>
+<script>
+// ================= 設定 =================
+var ORDER_SHEET_ID = '1Edh5SMUe18GEOWA2Rmx1zDVF5NXcWrtGIK-Szes_SSE';
+// Apps Script 接收端（結帳紀錄用，庫存寫入走同一支，需重新部署才有 action=stock）
+var APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycby3fMqTNjYbqfyreLXwFJmv80geNKoosQr0jJGoPgf8l-mwYXp1C3qg5HgfoKnuBjmoTw/exec';
+
+// ================= 商品資料（與 POS 相同，199 項） =================
+var PRODUCTS = [{"id":2,"name":"現場 母蛋蛋香魚 200g±10%","price":149,"cat":"魚類","code":"002001"},{"id":3,"name":"現場 深海無刺白帶魚捲 500g±10%","price":159,"cat":"魚類","code":"002003"},{"id":4,"name":"現場 挪威鯖魚 170-190g","price":89,"cat":"魚類","code":"002005"},{"id":5,"name":"現場 尼信生魚片 170g","price":145,"cat":"魚類","code":"002013"},{"id":6,"name":"現場 扁鱈切片 250-300g","price":169,"cat":"魚類","code":"002014"},{"id":7,"name":"料理 鹽烤大隻午仔魚","price":230,"cat":"代客料理","code":"002020"},{"id":8,"name":"現場 無刺鯛魚片 450g±3%","price":199,"cat":"魚類","code":"002022"},{"id":9,"name":"現場 無刺虱目魚肚 180/230g","price":145,"cat":"魚類","code":"002023"},{"id":10,"name":"現場 福氣魚蛋 L","price":139,"cat":"魚類","code":"002024"},{"id":11,"name":"鮭魚生魚片","price":0,"cat":"生食級海鮮","code":"003001"},{"id":12,"name":"現場 泰國白蝦 600g","price":299,"cat":"蝦類","code":"004002"},{"id":13,"name":"現場 泰國草蝦4p 淨重220-250g","price":250,"cat":"蝦類","code":"004006"},{"id":14,"name":"現場 半殼扇貝 550g","price":169,"cat":"干貝扇貝","code":"005001"},{"id":15,"name":"現場 帶殼大鮑魚 16P","price":429,"cat":"鮑魚鳳螺","code":"006001"},{"id":16,"name":"現場 鳳螺 600g","price":150,"cat":"鮑魚鳳螺","code":"006002"},{"id":17,"name":"現場 日本生食級全殼生蠔 100-150g","price":49,"cat":"鮑魚鳳螺","code":"006003"},{"id":18,"name":"現場 生食級花枝片 160g","price":229,"cat":"生食級海鮮","code":"007008"},{"id":19,"name":"波士頓龍蝦550g左右一隻","price":800,"cat":"活體海鮮","code":"008001"},{"id":20,"name":"菲律賓紅蟳一隻","price":299,"cat":"活體海鮮","code":"008003"},{"id":21,"name":"菲律賓紅蟳三隻","price":850,"cat":"活體海鮮","code":"008004"},{"id":22,"name":"綜合泰國蝦","price":399,"cat":"活體海鮮","code":"008008"},{"id":23,"name":"紅頭泰國蝦","price":399,"cat":"活體海鮮","code":"008009"},{"id":24,"name":"現場 沙蟹腳 300g","price":150,"cat":"蟹腳","code":"010001"},{"id":25,"name":"現場 鱈場蟹腳","price":1680,"cat":"蟹腳","code":"010002"},{"id":26,"name":"現場 松葉蟹腳 150g±10%","price":159,"cat":"蟹腳","code":"010003"},{"id":27,"name":"小紅蟳 500g","price":75,"cat":"活體海鮮","code":"01031"},{"id":28,"name":"小紅蟳10隻 500g","price":690,"cat":"活體海鮮","code":"01032"},{"id":29,"name":"野生一口吃烏魚子","price":199,"cat":"烏魚子","code":"01048"},{"id":31,"name":"現場 去殼甜蝦50入 80g","price":299,"cat":"蝦類","code":"01116"},{"id":32,"name":"櫻桃 一箱","price":480,"cat":"水果","code":"01171"},{"id":33,"name":"現場 麻辣小龍蝦 總700g固500g","price":299,"cat":"小龍蝦","code":"012007"},{"id":34,"name":"現場 蒜香小龍蝦 總700g固500g","price":299,"cat":"小龍蝦","code":"012008"},{"id":35,"name":"大蛤蠣 一斤","price":150,"cat":"活體海鮮","code":"01261"},{"id":36,"name":"大蛤蠣 兩斤","price":290,"cat":"活體海鮮","code":"01262"},{"id":37,"name":"現場 阿順師胡椒粉 40g±3%","price":25,"cat":"調味料","code":"014006"},{"id":38,"name":"現場 鮭魚輪切(切片) 350-400g","price":149,"cat":"魚類","code":"0142431"},{"id":39,"name":"現貨 14p草蝦 淨重220-250g","price":150,"cat":"蝦類","code":"015110321654"},{"id":40,"name":"鹽烤","price":50,"cat":"代客料理","code":"018001"},{"id":41,"name":"胡椒","price":150,"cat":"代客料理","code":"018002"},{"id":42,"name":"清蒸","price":80,"cat":"代客料理","code":"018003"},{"id":43,"name":"料理 紅蟳海鮮粥","price":579,"cat":"代客料理","code":"018004"},{"id":44,"name":"代殺","price":20,"cat":"代客料理","code":"018005"},{"id":45,"name":"料理 干貝海鮮粥","price":499,"cat":"代客料理","code":"018006"},{"id":46,"name":"樂甜","price":0,"cat":"其他收入","code":"019001"},{"id":47,"name":"雙色火龍果 2顆 250g±10%","price":120,"cat":"水果","code":"020"},{"id":48,"name":"鐵鍋排翅 250g±10%","price":380,"cat":"排翅湯品","code":"02011"},{"id":49,"name":"三點蟹","price":0,"cat":"活體海鮮","code":"02031"},{"id":50,"name":"大沙母","price":899,"cat":"活體海鮮","code":"02082"},{"id":51,"name":"大沙公","price":380,"cat":"活體海鮮","code":"02083"},{"id":52,"name":"大湖草莓","price":169,"cat":"水果","code":"02111"},{"id":53,"name":"A特級南投櫛瓜🥒一斤80 三斤稱74","price":0,"cat":"蔬菜","code":"02112"},{"id":54,"name":"黑麻油 白芝麻油","price":249,"cat":"蔬菜","code":"02113"},{"id":55,"name":"苦茶油","price":720,"cat":"蔬菜","code":"02114"},{"id":56,"name":"好事多","price":0,"cat":"水果","code":"02193"},{"id":57,"name":"好市多","price":0,"cat":"小龍蝦","code":"02194"},{"id":58,"name":"生菜一顆","price":35,"cat":"蔬菜","code":"02212"},{"id":59,"name":"生菜二顆","price":60,"cat":"蔬菜","code":"02213"},{"id":60,"name":"花蟹","price":0,"cat":"活體海鮮","code":"022202"},{"id":61,"name":"草莓批發箱 250g±10%","price":299,"cat":"水果","code":"02221"},{"id":62,"name":"現場 伊比利松阪豬 200g","price":188,"cat":"肉品","code":"02241"},{"id":63,"name":"現場 台灣豬梅花捲片 1000g","price":355,"cat":"肉品","code":"022510"},{"id":64,"name":"現場 美國骰子牛 200g","price":169,"cat":"肉品","code":"022519"},{"id":65,"name":"青菜","price":0,"cat":"蔬菜","code":"02272"},{"id":66,"name":"百香果 250g±10%","price":0,"cat":"水果","code":"02281"},{"id":67,"name":"小玉西瓜","price":50,"cat":"水果","code":"02282"},{"id":68,"name":"現場 一排捲 300g以上","price":165,"cat":"透抽軟絲","code":"03018"},{"id":69,"name":"鮮凍小珠貝 1000g","price":159,"cat":"干貝扇貝","code":"03044"},{"id":70,"name":"料理 虱目魚肚蛤蠣湯","price":220,"cat":"代客料理","code":"030611"},{"id":71,"name":"料理 鹽烤8p草蝦 淨重220-250g","price":200,"cat":"代客料理","code":"0309"},{"id":72,"name":"南瓜一斤","price":39,"cat":"水果","code":"03132"},{"id":73,"name":"綠葡萄","price":0,"cat":"水果","code":"03151"},{"id":74,"name":"澎湖野生紫菜","price":89,"cat":"蔬菜","code":"031716"},{"id":75,"name":"哈蜜瓜一顆","price":25,"cat":"水果","code":"03225"},{"id":76,"name":"芭樂","price":0,"cat":"水果","code":"03226"},{"id":77,"name":"紫葡萄","price":0,"cat":"水果","code":"03267"},{"id":78,"name":"玉女番茄 聖女","price":140,"cat":"水果","code":"03271"},{"id":79,"name":"現場 豬五花卷片 1000g","price":350,"cat":"肉品","code":"032710"},{"id":80,"name":"牛奶果","price":60,"cat":"水果","code":"03272"},{"id":81,"name":"紅蘿蔔","price":6,"cat":"蔬菜","code":"032915"},{"id":82,"name":"茂谷","price":19,"cat":"水果","code":"032916"},{"id":83,"name":"洋蔥2.5斤","price":85,"cat":"蔬菜","code":"032922"},{"id":84,"name":"牛奶貝","price":199,"cat":"活體海鮮","code":"032929"},{"id":85,"name":"白蘿蔔","price":0,"cat":"蔬菜","code":"03301"},{"id":86,"name":"現場 牛五花卷片 1000g","price":399,"cat":"肉品","code":"04012"},{"id":87,"name":"馬祖生蠔","price":0,"cat":"活體海鮮","code":"04053"},{"id":88,"name":"香蕉","price":0,"cat":"水果","code":"04061"},{"id":89,"name":"哈密瓜","price":0,"cat":"水果","code":"04246"},{"id":90,"name":"愛文芒果","price":730,"cat":"水果","code":"043023"},{"id":91,"name":"現場 牛板腱肉片 500g","price":280,"cat":"肉品","code":"05109"},{"id":92,"name":"現場 羊五花捲片 500g","price":299,"cat":"肉品","code":"051510"},{"id":93,"name":"現場 蝦仁漿 100g","price":55,"cat":"蝦類","code":"051512"},{"id":94,"name":"其他店收入","price":0,"cat":"其他收入","code":"05251"},{"id":95,"name":"現場 巴沙魚 700g","price":120,"cat":"魚類","code":"05613015"},{"id":96,"name":"現場 鮮凍小干貝 330g","price":159,"cat":"干貝扇貝","code":"05616531531"},{"id":97,"name":"蘋果","price":0,"cat":"水果","code":"0601"},{"id":98,"name":"芒果","price":0,"cat":"水果","code":"0602"},{"id":99,"name":"現場 蟹味棒 270g","price":90,"cat":"蟹腳","code":"06051"},{"id":100,"name":"荔枝","price":0,"cat":"水果","code":"06081"},{"id":101,"name":"生乳捲","price":75,"cat":"水果","code":"06082"},{"id":102,"name":"玉荷包一斤159 兩斤299","price":159,"cat":"水果","code":"06084"},{"id":103,"name":"無籽檸檬 （水果） 250g","price":0,"cat":"水果","code":"06151"},{"id":104,"name":"美國黑珍珠櫻桃500g 1000g","price":209,"cat":"水果","code":"06171"},{"id":105,"name":"貝貝南瓜 250g","price":50,"cat":"水果","code":"06182"},{"id":106,"name":"泰國什錦梅 1000g","price":139,"cat":"水果","code":"062026"},{"id":107,"name":"酪梨","price":0,"cat":"水果","code":"07045"},{"id":108,"name":"龍眼","price":0,"cat":"水果","code":"07047"},{"id":109,"name":"現場 帆立貝","price":280,"cat":"干貝扇貝","code":"07071"},{"id":110,"name":"黃金虎紋生乳千層蛋糕 250g","price":169,"cat":"水果","code":"07091"},{"id":111,"name":"詠順興雪膠露 250g","price":70,"cat":"水果","code":"07092"},{"id":112,"name":"A5櫻花和牛 250g","price":139,"cat":"水果","code":"07093"},{"id":113,"name":"現場 鮭魚菲力 150/200g","price":130,"cat":"魚類","code":"07121010"},{"id":114,"name":"大沙公 三隻","price":1100,"cat":"活體海鮮","code":"071810"},{"id":115,"name":"安格斯無骨牛小排 200g±10%","price":319,"cat":"肉品","code":"07231"},{"id":116,"name":"料理 鹽烤4隻巨大草蝦 淨重220-250g","price":230,"cat":"代客料理","code":"07261"},{"id":117,"name":"料理 鹽烤8p草蝦 淨重220-250g","price":200,"cat":"代客料理","code":"0309"},{"id":118,"name":"料理 火烤喜知次一夜干","price":189,"cat":"代客料理","code":"072611"},{"id":119,"name":"料理 清蒸斤上龍虎斑","price":379,"cat":"代客料理","code":"072612"},{"id":120,"name":"料理 尼信生魚片切盒","price":195,"cat":"代客料理","code":"072613"},{"id":121,"name":"料理 麻辣小龍蝦、蒜味小龍蝦","price":349,"cat":"代客料理","code":"072615"},{"id":122,"name":"料理 酒煮蛤蠣","price":0,"cat":"代客料理","code":"072616"},{"id":123,"name":"料理 蛤蠣湯","price":0,"cat":"代客料理","code":"072617"},{"id":124,"name":"料理 胡椒大鳳螺","price":250,"cat":"代客料理","code":"072618"},{"id":125,"name":"料理 胡椒蟹腳","price":250,"cat":"代客料理","code":"072619"},{"id":126,"name":"料理 鹽烤泰國超大白蝦","price":349,"cat":"代客料理","code":"07262"},{"id":127,"name":"料理 鹽烤美國帶骨牛小排","price":329,"cat":"代客料理","code":"072620"},{"id":128,"name":"料理 川燙泰國超大白蝦","price":349,"cat":"代客料理","code":"072621"},{"id":129,"name":"料理 川燙一排小卷","price":215,"cat":"代客料理","code":"072622"},{"id":130,"name":"料理 川燙透抽","price":200,"cat":"代客料理","code":"072623"},{"id":131,"name":"料理 川燙大軟絲","price":220,"cat":"代客料理","code":"072624"},{"id":132,"name":"料理 清蒸松葉蟹 250g","price":179,"cat":"代客料理","code":"072625"},{"id":133,"name":"料理 胡椒活體紅蟳 一份2隻","price":0,"cat":"代客料理","code":"07263"},{"id":134,"name":"料理 胡椒活體沙公 一份2隻","price":948,"cat":"代客料理","code":"07264"},{"id":135,"name":"料理 鹽烤母蛋蛋香魚","price":199,"cat":"代客料理","code":"07265"},{"id":136,"name":"料理 鹽烤大虱目魚肚","price":175,"cat":"代客料理","code":"07267"},{"id":137,"name":"料理 鹽烤白帶魚卷","price":209,"cat":"代客料理","code":"07268"},{"id":138,"name":"料理 鹽烤虱目魚皮","price":200,"cat":"代客料理","code":"07269"},{"id":139,"name":"現場 安格斯背肩牛排 比臉大牛排 280g±10%","price":269,"cat":"肉品","code":"080310"},{"id":140,"name":"料理 鹽烤伊比利松阪豬","price":238,"cat":"代客料理","code":"08041"},{"id":141,"name":"檸檬蛋糕","price":120,"cat":"水果","code":"08151"},{"id":142,"name":"紅毛丹","price":0,"cat":"水果","code":"08214"},{"id":143,"name":"紅毛丹","price":0,"cat":"水果","code":"08215"},{"id":144,"name":"釋迦","price":150,"cat":"水果","code":"08216"},{"id":145,"name":"文旦禮盒 柚子禮盒","price":199,"cat":"水果","code":"09047"},{"id":147,"name":"現場 石狗公清肉 100-150g","price":75,"cat":"魚類","code":"09156"},{"id":148,"name":"現場 4A單凍大軟絲 350g","price":180,"cat":"透抽軟絲","code":"09181"},{"id":149,"name":"中秋 鮭魚卵 200g±10%","price":450,"cat":"生食級海鮮","code":"092427"},{"id":151,"name":"現場 6P草蝦 淨重220-250g","price":200,"cat":"蝦類","code":"0925100"},{"id":152,"name":"現場 8P草蝦 淨重220-250g","price":165,"cat":"蝦類","code":"0925111"},{"id":153,"name":"現場 4P草蝦 淨重220-250g","price":200,"cat":"蝦類","code":"092511112"},{"id":155,"name":"玉米筍3斤","price":100,"cat":"水果","code":"10031"},{"id":156,"name":"料理 虱目魚肚蛤蠣粥","price":240,"cat":"代客料理","code":"10051"},{"id":157,"name":"單凍大透抽 250g","price":165,"cat":"透抽軟絲","code":"10052"},{"id":158,"name":"料理 清蒸鱈場蟹腳一副","price":1780,"cat":"代客料理","code":"10053"},{"id":159,"name":"料理 鹽烤8隻草蝦 淨重220-250g","price":200,"cat":"代客料理","code":"1006"},{"id":160,"name":"麵包蟹400-500g","price":499,"cat":"活體海鮮","code":"10182"},{"id":161,"name":"麵包蟹500-600g","price":599,"cat":"活體海鮮","code":"10183"},{"id":162,"name":"麵包蟹600g 以上","price":699,"cat":"活體海鮮","code":"10184"},{"id":163,"name":"6兩黃金烏魚子","price":900,"cat":"烏魚子","code":"1107"},{"id":164,"name":"現場 鱸魚片 150-200g","price":85,"cat":"魚類","code":"11072"},{"id":165,"name":"帝王蟹","price":0,"cat":"活體海鮮","code":"11162"},{"id":167,"name":"2.5兩烏魚子 一片","price":250,"cat":"烏魚子","code":"12125"},{"id":168,"name":"2.5兩烏魚子 五片","price":1200,"cat":"烏魚子","code":"12126"},{"id":169,"name":"柳丁","price":0,"cat":"水果","code":"12141"},{"id":170,"name":"水果","price":0,"cat":"水果","code":"12142"},{"id":171,"name":"奇異果","price":0,"cat":"水果","code":"12143"},{"id":172,"name":"2A+大閘蟹公蟹 一隻","price":550,"cat":"大閘蟹","code":"12261"},{"id":173,"name":"2A+大閘蟹公蟹 五隻 500g","price":2600,"cat":"大閘蟹","code":"12263"},{"id":174,"name":"2A+大閘蟹 10隻 500g","price":4999,"cat":"大閘蟹","code":"12267"},{"id":175,"name":"2A+大閘蟹 預購5隻2299 500g","price":2299,"cat":"大閘蟹","code":"12268"},{"id":178,"name":"現場 帶骨牛小排 300g","price":279,"cat":"肉品","code":"2036585"},{"id":179,"name":"帶殼牡蠣一斤","price":95,"cat":"大閘蟹","code":"234665"},{"id":180,"name":"小顆生菜","price":20,"cat":"蔬菜","code":"2665"},{"id":182,"name":"現場 午仔魚 300-400g","price":180,"cat":"魚類","code":"42452534"},{"id":183,"name":"紅鬚玉米筍","price":45,"cat":"蔬菜","code":"46465632"},{"id":184,"name":"蚵仔包","price":95,"cat":"大閘蟹","code":"5321"},{"id":186,"name":"桶柑","price":0,"cat":"水果","code":"5466356"},{"id":187,"name":"清倉品","price":0,"cat":"清倉品","code":"546779"},{"id":188,"name":"現場 泰蝦仁 600g","price":299,"cat":"蝦類","code":"5496563"},{"id":189,"name":"現貨 牛肋條 400g","price":280,"cat":"肉品","code":"564893"},{"id":190,"name":"水姑娘一隻","price":1250,"cat":"活體海鮮","code":"569376"},{"id":191,"name":"蓮霧","price":0,"cat":"水果","code":"5861"},{"id":192,"name":"鳳梨","price":60,"cat":"水果","code":"874652"},{"id":194,"name":"活凍白蝦 50/60 800g 退冰約600g","price":250,"cat":"蝦類","code":""},{"id":195,"name":"活凍白蝦 50/60 850g 退冰700g","price":250,"cat":"蝦類","code":""},{"id":196,"name":"活凍有氧 Spa 蝦 30/40 850g 退冰600-650g","price":250,"cat":"蝦類","code":""},{"id":197,"name":"生食級去殼帶尾赤蝦 M／120g","price":199,"cat":"生食級海鮮","code":""},{"id":198,"name":"北海道生食級干貝 6S 500g／盒","price":799,"cat":"干貝扇貝","code":""},{"id":199,"name":"北海道生食級干貝 Mix 包 4S-6S 200g","price":360,"cat":"干貝扇貝","code":""},{"id":200,"name":"美國 Choice 熟成牛板腱 500g ±10%","price":450,"cat":"肉品","code":""},{"id":201,"name":"阿根廷開背生食級天使紅蝦 120g","price":189,"cat":"蝦類","code":""},{"id":202,"name":"煙燻鮭魚切片 100g／包","price":159,"cat":"魚類","code":""},{"id":203,"name":"大隻母蛋蛋香魚 900g／盒 5尾","price":700,"cat":"魚類","code":""},{"id":204,"name":"母蛋蛋大香魚（含代烤）","price":199,"cat":"魚類","code":""},{"id":205,"name":"正藍帶大白鯧 400-500g","price":399,"cat":"魚類","code":""},{"id":206,"name":"日本生食級生蠔 80-100g／顆","price":39,"cat":"鮑魚鳳螺","code":""},{"id":207,"name":"御孔貝肉 1kg／包","price":280,"cat":"鮑魚鳳螺","code":""},{"id":208,"name":"太鼓判讚岐烏龍麵 1250g","price":139,"cat":"魚類","code":""},{"id":209,"name":"禾家香鮮汁鮮肉小湯包 1.5kg","price":199,"cat":"魚類","code":""},{"id":210,"name":"紅龍牛肉湯 450g ±10%","price":79,"cat":"排翅湯品","code":""}];
+
+// ================= 小工具 =================
+function $(id){return document.getElementById(id)}
+function esc(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;')}
+function fmt(n){return '$'+Math.round(n).toLocaleString('en-US')}
+function parseCSV(text){
+  var rows=[],row=[],cur='',q=false;
+  for(var i=0;i<text.length;i++){var c=text[i];
+    if(q){if(c=='"'){if(text[i+1]=='"'){cur+='"';i++}else q=false}else cur+=c}
+    else if(c=='"') q=true;
+    else if(c==','){row.push(cur);cur=''}
+    else if(c=='\n'){row.push(cur);rows.push(row);row=[];cur=''}
+    else if(c!='\r') cur+=c;
+  }
+  if(cur!==''||row.length){row.push(cur);rows.push(row)}
+  return rows;
+}
+function showTab(v,btn){
+  document.querySelectorAll('.view').forEach(function(e){e.classList.remove('on')});
+  $('tab-'+v).classList.add('on');
+  document.querySelectorAll('.topbar button').forEach(function(b){b.classList.remove('sel')});
+  if(btn)btn.classList.add('sel');
+  if(v==='rank')renderRank(rankMode);
+  if(v==='stock')loadStock();
+}
+
+// ================= 訂單（讀結帳紀錄試算表 gviz，只讀取） =================
+var ordersCache=null;
+function sheetRowsToOrders(rows){
+  var byKey={},list=[];
+  for(var i=1;i<rows.length;i++){
+    var r=rows[i];if(!r||!r[0])continue;
+    var key=r[0]+'|'+(r[1]||'');
+    var o=byKey[key];
+    if(!o){
+      o={id:r[0],time:r[1]||'',date:(r[1]||'').split(' ')[0],customer:r[2]||'',
+        items:[],total:Number(r[8])||0,payMethod:r[9]||''};
+      byKey[key]=o;list.push(o);
+    }
+    o.items.push({name:r[3]||'',qty:Number(r[4])||0,price:Number(r[5])||0});
+  }
+  return list;
+}
+function loadOrders(force,cb){
+  if(ordersCache&&!force){if(cb)cb(ordersCache);return}
+  var url='https://docs.google.com/spreadsheets/d/'+ORDER_SHEET_ID+'/gviz/tq?tqx=out:csv&headers=1&sheet='+encodeURIComponent('結帳紀錄');
+  fetch(url).then(function(r){return r.text()}).then(function(txt){
+    ordersCache=sheetRowsToOrders(parseCSV(txt));if(cb)cb(ordersCache);
+  }).catch(function(e){
+    $('monthBody').innerHTML='<div class="note">試算表讀取失敗：'+esc(e.message)+'</div>';
+    $('rankBody').innerHTML='<div class="note">試算表讀取失敗：'+esc(e.message)+'</div>';
+  });
+}
+function monthOf(dateStr){return (dateStr||'').slice(0,7).replace(/\//g,'-')}
+function ordersInMonth(month){
+  return (ordersCache||[]).filter(function(o){return monthOf(o.date)===month});
+}
+
+// ================= 月報表 =================
+function renderMonth(){
+  var m=$('monthPicker').value;
+  if(!m){$('monthBody').innerHTML='<div class="note">請先選月份。</div>';return}
+  var list=ordersInMonth(m);
+  var y=Number(m.slice(0,4)),mo=Number(m.slice(5,7));
+  var days=new Date(y,mo,0).getDate();
+  var byDay={};
+  list.forEach(function(o){var d=o.date;byDay[d]=byDay[d]||{n:0,total:0};byDay[d].n++;byDay[d].total+=o.total});
+  var totN=0,totAmt=0,rows='';
+  for(var d=1;d<=days;d++){
+    var ds=y+'/'+String(mo).padStart(2,'0')+'/'+String(d).padStart(2,'0');
+    var e=byDay[ds];
+    if(!e)continue;
+    totN+=e.n;totAmt+=e.total;
+    rows+='<tr><td>'+ds+'</td><td class="num">'+e.n+'</td><td class="num">'+fmt(e.total)+'</td><td class="num">'+fmt(e.total/e.n)+'</td></tr>';
+  }
+  $('monthBody').innerHTML='<table><tr><th>日期</th><th class="num">訂單數</th><th class="num">營業額</th><th class="num">客單價</th></tr>'
+    +(rows||'<tr><td colspan="4">這個月還沒有訂單。</td></tr>')
+    +'<tr><td><b>當月合計</b></td><td class="num"><b>'+totN+'</b></td><td class="num"><b>'+fmt(totAmt)+'</b></td><td class="num"><b>'+fmt(totN?totAmt/totN:0)+'</b></td></tr></table>'
+    +'<div class="note">共 '+totN+' 筆訂單，總營業額 '+fmt(totAmt)+'，平均客單價 '+fmt(totN?totAmt/totN:0)+'。</div>';
+}
+
+// ================= 商品銷售排行 =================
+var rankMode='qty';
+function renderRank(mode){
+  if(mode)rankMode=mode;
+  $('rankByQty').className=rankMode==='qty'?'sel':'';
+  $('rankByAmt').className=rankMode==='amt'?'sel':'';
+  var m=$('monthPicker').value;
+  $('rankMonthLabel').textContent=m?('（'+m+'）'):'';
+  if(!m){$('rankBody').innerHTML='<div class="note">請先到月報表選月份。</div>';return}
+  if(!ordersCache){$('rankBody').innerHTML='<div class="note">讀取中…</div>';loadOrders(false,function(){renderRank(rankMode)});return}
+  var agg={};
+  ordersInMonth(m).forEach(function(o){
+    o.items.forEach(function(it){
+      var a=agg[it.name]||(agg[it.name]={name:it.name,qty:0,amt:0});
+      a.qty+=it.qty;a.amt+=it.qty*it.price;
+    });
+  });
+  var list=Object.keys(agg).map(function(k){return agg[k]});
+  list.sort(function(a,b){return rankMode==='qty'?(b.qty-a.qty||b.amt-a.amt):(b.amt-a.amt||b.qty-a.qty)});
+  var top=list.slice(0,50);
+  $('rankBody').innerHTML='<table><tr><th>名次</th><th>品名</th><th class="num">數量</th><th class="num">金額</th></tr>'
+    +(top.length?top.map(function(a,i){return '<tr><td>'+(i+1)+'</td><td>'+esc(a.name)+'</td><td class="num">'+a.qty+'</td><td class="num">'+fmt(a.amt)+'</td></tr>'}).join(''):'<tr><td colspan="4">這個月還沒有銷售紀錄。</td></tr>')
+    +'</table><div class="note">共 '+list.length+' 種商品有銷售，'+(rankMode==='qty'?'依數量排序':'依金額排序')+'，前 50 名。</div>';
+}
+
+// ================= 庫存管理 =================
+var stockMap=null; // 商品編號 -> 庫存
+var stockLoaded=false;
+function loadStock(){
+  if(stockLoaded)return;
+  var url='https://docs.google.com/spreadsheets/d/'+ORDER_SHEET_ID+'/gviz/tq?tqx=out:csv&headers=1&sheet='+encodeURIComponent('庫存');
+  fetch(url).then(function(r){return r.text()}).then(function(txt){
+    var rows=parseCSV(txt);
+    stockMap={};
+    // 驗證表頭：分頁不存在時 gviz 會回第一張表的資料，要認表頭才算數
+    if(rows.length&&rows[0][0]==='商品編號'&&rows[0][2]==='庫存'){
+      for(var i=1;i<rows.length;i++){if(rows[i][0])stockMap[String(rows[i][0])]=Number(rows[i][2])||0}
+      stockLoaded=true;
+    }else{
+      stockLoaded=false; // 庫存分頁尚未建立
+    }
+    renderStockList();
+  }).catch(function(e){
+    stockMap={};stockLoaded=false;renderStockList();
+  });
+}
+function renderStockList(){
+  var q=($('stockSearch').value||'').trim().toLowerCase();
+  var list=PRODUCTS.filter(function(p){return !q||p.name.toLowerCase().indexOf(q)>=0||String(p.code||'').toLowerCase().indexOf(q)>=0});
+  var html='';
+  if(!stockLoaded)html+='<div class="note">「庫存」分頁尚未建立（第一次按儲存時會自動建立），目前全部顯示為未設定。</div>';
+  html+=list.length?list.map(function(p){
+    var cur=(stockMap&&stockMap[String(p.code)]!=null)?stockMap[String(p.code)]:'';
+    return '<div class="stockrow"><div class="nm"><b>'+esc(p.name)+'</b><small>編號 '+(esc(p.code)||'—')+'　'+fmt(p.price)+'</small></div>'
+      +'<input type="number" min="0" id="stk-'+esc(p.code)+'" value="'+cur+'" placeholder="未設定">'
+      +'<button onclick="saveStock(\''+esc(p.code)+'\',\''+esc(p.name).replace(/'/g,"\\'")+'\',this)">儲存</button></div>';
+  }).join(''):'<div class="note">沒有符合的商品。</div>';
+  $('stockBody').innerHTML=html;
+}
+function saveStock(code,name,btn){
+  var input=$('stk-'+code);
+  var v=input.value.trim();
+  if(v===''||isNaN(Number(v))||Number(v)<0){alert('請輸入正確的庫存數量');return}
+  var stock=Number(v);
+  btn.textContent='儲存中…';btn.disabled=true;
+  fetch(APPS_SCRIPT_URL,{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify({action:'stock',code:code,name:name,stock:stock})})
+    .then(function(r){return r.json()}).then(function(j){
+      if(j&&j.ok){
+        if(!stockMap)stockMap={};
+        stockMap[String(code)]=stock;
+        btn.textContent='已儲存';btn.classList.add('saved');
+        setTimeout(function(){btn.textContent='儲存';btn.classList.remove('saved');btn.disabled=false},1500);
+      }else{
+        btn.textContent='儲存';btn.disabled=false;
+        alert('儲存失敗：'+((j&&j.error)||'未知錯誤')+'。若是剛改完程式，請確認 Apps Script 已重新部署。');
+      }
+    }).catch(function(e){
+      btn.textContent='儲存';btn.disabled=false;
+      alert('儲存失敗：'+e.message+'。請確認 Apps Script 已重新部署。');
+    });
+}
+
+// ================= 初始化 =================
+document.getElementById('monthPicker').addEventListener('change',function(){loadOrders(false,renderMonth)});
+loadOrders(false,function(){renderMonth();renderRank('qty')});
+</script>
+</body>
+</html>
