@@ -96,6 +96,7 @@ th{color:#64748b}
 .receipt .r{display:flex;justify-content:space-between}
 .receipt .b{font-weight:700}
 @media(max-width:760px){
+.shift3col{grid-template-columns:1fr !important}
 .pos{flex-direction:row;gap:6px}
 .left,.right{padding:6px;min-width:0}
 .left{flex:1}
@@ -222,7 +223,7 @@ th{color:#64748b}
 
 <!-- 交班 -->
 <div id="view-shift" class="view">
-  <h2 style="font-size:20px">交班</h2>
+  <h2 style="font-size:20px">交班作業</h2>
   <div id="shiftBody"></div>
 </div>
 
@@ -2233,18 +2234,20 @@ function copyTodayOrders(){
   if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(txt).then(function(){alert('已複製今日訂單')},function(){fallbackCopy(txt)})}else fallbackCopy(txt);
 }
 function fallbackCopy(txt){var ta=document.createElement('textarea');ta.value=txt;document.body.appendChild(ta);ta.select();try{document.execCommand('copy');alert('已複製今日訂單')}catch(e){alert(txt)}document.body.removeChild(ta)}
-// ================= 交班對帳：打烊算錢 + 盲結日結 =================
-// 流程（照一般門市 SOP，店裡只在打烊算錢）：
-//   交班：先看「前日打烊現金」（上一班交班實點數，自動帶入），再數今天錢箱
-//     （面額數數），POS 自動比對差額，差 0 帳平，差錢要寫差異原因才能交班。
-//   交班（打烊）：先盲盤（不先看應有數），數完按「算出差額」，POS 再顯示
-//     應有現金＝備用金＋現金銷售＋代收－代支－零用金支出，
-//     差額＝實點－應有，差錢要寫差異原因。交班紀錄寫進試算表「交班紀錄」
-//     分頁，也存本機，下一班交班自動帶入前日打烊現金。
-var DENOMS=[2000,1000,500,100,50,10,5,1];
+// ================= 交班對帳：照舊 POS「交班作業」 =================
+// 版面照店裡舊 POS 交班作業：左＝交班計算、中＝代收／代支／現金投庫、
+// 右＝金額點收。面額含 200、20 元。
+// 算式：交班金額＝營業本金＋收銀金額（今日銷售總額）＋代收－代支；
+// 櫃內現金＝交班金額－各付款扣款（已開立／記帳／第三方／線上／信用卡／
+// 其他付款，轉帳銷售自動帶入其他付款）＋結帳溢收－現金投庫；
+// 現金誤差＝人員點收－櫃內現金。
+// 盲盤：櫃內現金與現金誤差在數完按「算出差額」前不顯示。
+// 代收／代支只算本班的（項目時間不早於開班時間）；投庫同為本班，交班後清空。
+var DENOMS=[2000,1000,500,200,100,50,20,10,5,1];
 var CLOSE_REASONS=['','找錯錢','付款方式按錯','代墊未登記','錢箱現金被動用','其他'];
-function denomRows(cls,oninput){
-  return DENOMS.map(function(d){return '<div style="display:flex;align-items:center;gap:8px;margin-top:6px"><span style="flex:0 0 80px;font-size:17px">'+d+' 元</span><input type="number" class="'+cls+'" data-denom="'+d+'" value="0" min="0" style="flex:0 0 80px;margin:0" oninput="'+oninput+'"><span style="flex:0 0 24px;text-align:center;font-size:17px">個</span><b style="flex:0 0 90px;text-align:right" id="'+cls+'Sub'+d+'">$0</b></div>'}).join('');
+var DEDUCT_ROWS=[['issued','已開立支付'],['credit','記帳金額'],['third','第三方支付'],['online','線上付款'],['card','信用卡付款']];
+function denomRows(cls,oninput,qtys){
+  return DENOMS.map(function(d){var q=qtys?Math.max(0,Number(qtys[d])||0):0;return '<div style="display:flex;align-items:center;gap:8px;margin-top:6px"><span style="flex:0 0 80px;font-size:17px">'+d+' 元</span><input type="number" class="'+cls+'" data-denom="'+d+'" value="'+q+'" min="0" style="flex:0 0 80px;margin:0" oninput="'+oninput+'"><span style="flex:0 0 24px;text-align:center;font-size:17px">個</span><b style="flex:0 0 90px;text-align:right" id="'+cls+'Sub'+d+'">'+fmt(d*q)+'</b></div>'}).join('');
 }
 function denomTotal(cls){
   var total=0;
@@ -2256,13 +2259,33 @@ function denomTotal(cls){
   });
   return total;
 }
-function shiftNumbers(){
+function shiftSales(){
   var orders=localTodayOrders();
-  var cash=0;orders.forEach(function(o){if(o.payMethod==='現金')cash+=o.total});
-  var agency=lsGet('anx_agency',[]);var agIn=0,agOut=0;
-  agency.forEach(function(a){if(a.done){if(a.type==='代收')agIn+=a.amt;else agOut+=a.amt}});
-  var expenses=lsGet('anx_expenses',[]);var exp=0;expenses.forEach(function(e){exp+=e.amt});
-  return {cash:cash,agIn:agIn,agOut:agOut,exp:exp};
+  var cash=0,transfer=0,total=0;
+  orders.forEach(function(o){total+=o.total;if(o.payMethod==='現金')cash+=o.total;else transfer+=o.total});
+  return {total:total,cash:cash,transfer:transfer};
+}
+function shiftAgency(){
+  var shift=lsGet('anx_shift',null);
+  var since=shift?shift.time:'';
+  var agIn=0,agOut=0;
+  lsGet('anx_agency',[]).forEach(function(a){
+    if(!a.done)return;
+    if(since&&a.time<since)return;
+    if(a.type==='代收')agIn+=a.amt;else agOut+=a.amt;
+  });
+  return {agIn:agIn,agOut:agOut};
+}
+function depositSum(){
+  var shift=lsGet('anx_shift',null);
+  var since=shift?shift.time:'';
+  var s=0;
+  lsGet('anx_safe_deposits',[]).forEach(function(d){if(since&&d.time<since)return;s+=d.amt});
+  return s;
+}
+function shiftNumbers(){
+  var s=shiftSales(),a=shiftAgency();
+  return {cash:s.cash,total:s.total,transfer:s.transfer,agIn:a.agIn,agOut:a.agOut,exp:0};
 }
 function fetchLastClose(cb){
   if(!APPS_SCRIPT_URL){if(cb)cb();return}
@@ -2274,9 +2297,117 @@ function fetchLastClose(cb){
 function lastClose(){
   return lsGet('anx_last_close',null);
 }
+function shiftClassNo(){
+  var t=todayStr(),n=0;
+  lsGet('anx_close_history',[]).forEach(function(r){if((r.time||'').indexOf(t)===0)n++});
+  return n+1;
+}
+function shiftDateLine(){
+  var d=new Date();
+  var wd=['日','一','二','三','四','五','六'][d.getDay()];
+  return d.getFullYear()+'年'+(d.getMonth()+1)+'月'+d.getDate()+'日 星期'+wd+'　班別：'+shiftClassNo();
+}
+function agencyRowsHtml(type){
+  var shift=lsGet('anx_shift',null);
+  var since=shift?shift.time:'';
+  var list=lsGet('anx_agency',[]);
+  var rows='';
+  list.forEach(function(a,i){
+    if(a.type!==type)return;
+    if(since&&a.time<since)return;
+    rows+='<tr><td>'+esc(a.item||'')+(a.who?'（'+esc(a.who)+'）':'')+'</td><td style="text-align:right">'+fmt(a.amt)+'</td><td>'+esc(a.time||'')+'</td><td style="width:34px">'+(a.done?'<span style="color:#0a7d4f">✓</span>':'<button style="padding:4px 8px;font-size:14px" onclick="settleAgencyClose('+i+')">結清</button>')+' <button style="padding:4px 8px;font-size:14px" onclick="delAgencyClose('+i+')">✕</button></td></tr>';
+  });
+  return rows||'<tr><td colspan="4" style="color:#888">目前沒有</td></tr>';
+}
+function depositRowsHtml(){
+  var shift=lsGet('anx_shift',null);
+  var since=shift?shift.time:'';
+  var rows='';
+  lsGet('anx_safe_deposits',[]).forEach(function(d,i){
+    if(since&&d.time<since)return;
+    rows+='<tr><td>'+esc(d.who||'')+'</td><td style="text-align:right">'+fmt(d.amt)+'</td><td>'+esc(d.time||'')+'</td><td style="width:34px"><button style="padding:4px 8px;font-size:14px" onclick="delDeposit('+i+')">✕</button></td></tr>';
+  });
+  return rows||'<tr><td colspan="4" style="color:#888">目前沒有</td></tr>';
+}
+function addAgencyClose(type){
+  var item=($('agAddItem_'+type)||{}).value||'';
+  item=item.trim();
+  var amt=Math.max(0,Number(($('agAddAmt_'+type)||{}).value)||0);
+  if(!item||!amt){alert('請填項目和金額。');return}
+  var list=lsGet('anx_agency',[]);
+  list.unshift({type:type,who:'',item:item,amt:amt,done:true,time:timeStr()});
+  lsSet('anx_agency',list);
+  renderShift();
+}
+function delAgencyClose(i){
+  var list=lsGet('anx_agency',[]);
+  if(!list[i])return;
+  if(!confirm('確定刪除「'+(list[i].item||'')+' '+fmt(list[i].amt)+'」嗎？'))return;
+  list.splice(i,1);lsSet('anx_agency',list);
+  renderShift();
+}
+function settleAgencyClose(i){
+  var list=lsGet('anx_agency',[]);
+  if(list[i]){list[i].done=true;list[i].time=timeStr();lsSet('anx_agency',list)}
+  renderShift();
+}
+function addDeposit(){
+  var who=(($('depAddWho')||{}).value||'').trim()||'收銀員';
+  var amt=Math.max(0,Number(($('depAddAmt')||{}).value)||0);
+  if(!amt){alert('請填投庫金額。');return}
+  var list=lsGet('anx_safe_deposits',[]);
+  list.unshift({who:who,amt:amt,time:timeStr()});
+  lsSet('anx_safe_deposits',list);
+  renderShift();
+}
+function delDeposit(i){
+  var list=lsGet('anx_safe_deposits',[]);
+  if(!list[i])return;
+  if(!confirm('確定刪除這筆投庫 '+fmt(list[i].amt)+' 嗎？'))return;
+  list.splice(i,1);lsSet('anx_safe_deposits',list);
+  renderShift();
+}
+function closeCalc(){
+  var shift=lsGet('anx_shift',null);
+  var nums=shiftNumbers();
+  var ded={};var deductTotal=0;
+  DEDUCT_ROWS.forEach(function(r){
+    var v=Math.max(0,Number((($( 'ded_'+r[0])||{}).value)||0));
+    ded[r[0]]=v;deductTotal+=v;
+  });
+  var other=Math.max(0,Number((($('ded_other')||{}).value)||0));
+  deductTotal+=other;
+  var over=Math.max(0,Number((($('closeOver')||{}).value)||0));
+  var cardAmt=Math.max(0,Number((($('closeCardAmt')||{}).value)||0));
+  var deposit=depositSum();
+  var shiftAmt=shift?shift.cash+nums.total+nums.agIn-nums.agOut:0;
+  var expected=shiftAmt-deductTotal+over-deposit;
+  var counted=denomTotal('closeDenomQty');
+  return {shift:shift,nums:nums,ded:ded,other:other,deductTotal:deductTotal,over:over,cardAmt:cardAmt,deposit:deposit,shiftAmt:shiftAmt,expected:expected,counted:counted,diff:counted-expected};
+}
+function updateCloseCalc(){
+  var c=closeCalc();
+  var t=$('closeCountedTotal');if(t)t.textContent=fmt(c.counted);
+  var dt=$('closeDenomTotal');if(dt)dt.textContent=fmt(c.counted);
+  var el=$('calcShiftAmt');if(el)el.textContent=fmt(c.shiftAmt);
+  var el2=$('calcAgIn');if(el2)el2.textContent='+'+fmt(c.nums.agIn);
+  var el3=$('calcAgOut');if(el3)el3.textContent='-'+fmt(c.nums.agOut);
+  var el4=$('calcDeposit');if(el4)el4.textContent='-'+fmt(c.deposit);
+  if(window._closeCounted!=null){
+    var ee=$('calcExpected');if(ee)ee.textContent=fmt(c.expected);
+    var dd=$('calcDiff');if(dd)dd.innerHTML='<span style="color:'+(c.diff===0?'#0a7d4f':'#c81e1e')+'">'+(c.diff===0?'$0':(c.diff>0?'溢收 +'+fmt(c.diff):'短少 '+fmt(c.diff)))+'</span>';
+  }
+}
 function renderShift(){
   var shift=lsGet('anx_shift',null);
   var body=$('shiftBody');
+  var tab=window._shiftTab||'close';
+  var tabs='<div style="display:flex;gap:6px;margin-bottom:10px">'
+    +'<button style="flex:1;padding:10px;font-size:16px;'+(tab==='close'?'background:#2f6fb2;color:#fff':'')+'" onclick="window._shiftTab=\'close\';renderShift()">交班作業</button>'
+    +'<button style="flex:1;padding:10px;font-size:16px;'+(tab==='daily'?'background:#2f6fb2;color:#fff':'')+'" onclick="window._shiftTab=\'daily\';renderShift()">日結作業</button>'
+    +'<button style="flex:1;padding:10px;font-size:16px;'+(tab==='history'?'background:#2f6fb2;color:#fff':'')+'" onclick="window._shiftTab=\'history\';renderShift()">歷史紀錄</button></div>';
+  if(tab==='daily'){body.innerHTML=tabs+dailyHtml();return}
+  if(tab==='history'){body.innerHTML=tabs+closeHistoryHtml();return}
   if(!shift){
     var lc=lastClose();
     var prevHtml;
@@ -2285,7 +2416,8 @@ function renderShift(){
     }else{
       prevHtml='<div class="note" style="margin-bottom:10px">無前日交班紀錄，請手動填寫前日打烊現金。</div><label>前日打烊現金</label><input id="prevCloseCash" type="number" value="0" style="max-width:160px" oninput="updateShiftCash()">';
     }
-    body.innerHTML='<label>收銀員</label><input id="shiftUser" placeholder="例如：龍龍">'
+    body.innerHTML=tabs+'<div style="margin-bottom:8px;font-size:16px">'+shiftDateLine()+'　&lt;未過帳&gt;</div>'
+      +'<label>收銀員</label><input id="shiftUser" placeholder="例如：龍龍">'
       +prevHtml
       +'<label>數今天錢箱（每個面額填幾個，例如 1000 元有 5 張填 5，不要填金額）</label><div>'+denomRows('shiftDenomQty','updateShiftCash()')+'</div>'
       +'<div style="display:flex;justify-content:space-between;margin-top:12px;font-size:20px">實點備用金<b id="shiftCashTotal">$0</b></div>'
@@ -2293,47 +2425,78 @@ function renderShift(){
       +'<div id="openReasonBox" style="display:none;margin-top:10px"><label>差異原因（差錢必填）</label><select id="openReason" style="width:100%;padding:10px;font-size:16px">'+CLOSE_REASONS.map(function(r){return '<option value="'+r+'">'+(r||'請選擇')+'</option>'}).join('')+'</select><label style="margin-top:8px">備註</label><input id="openNote" placeholder="例如：昨晚少找客人 100 元"></div>'
       +'<input id="shiftCash" type="hidden" value="0">'
       +'<div class="btnrow" style="display:flex;gap:8px;margin-top:14px"><button style="flex:1;padding:14px;font-size:17px;background:#2fd6a3;color:#053b2a" onclick="openShift()">交班</button></div>'
-      +'<div class="note">還沒交班，請先交班再結帳。交班後錢箱就歸這位收銀員，差額會記在交班紀錄裡。</div>'
-      +closeHistoryHtml();
+      +'<div class="note">還沒交班，請先交班再結帳。交班後錢箱就歸這位收銀員，差額會記在交班紀錄裡。</div>';
     updateShiftCash();
     if(!lc&&!window._lastCloseFetched){window._lastCloseFetched=true;fetchLastClose(function(){renderShift()})}
     return;
   }
   var nums=shiftNumbers();
   var counted=window._closeCounted!=null?window._closeCounted:null;
+  var dedInputs=DEDUCT_ROWS.map(function(r){
+    return '<tr><td style="color:#c81e1e">－ '+r[1]+'</td><td style="text-align:right"><input id="ded_'+r[0]+'" type="number" value="0" min="0" style="width:100px;text-align:right;margin:0" oninput="updateCloseCalc()"></td></tr>';
+  }).join('');
+  var left='<table>'
+    +'<tr><td>營業本金</td><td style="text-align:right"><b>'+fmt(shift.cash)+'</b></td></tr>'
+    +'<tr><td style="color:#c81e1e">＋ 收銀金額</td><td style="text-align:right">'+fmt(nums.total)+'</td></tr>'
+    +'<tr><td style="color:#c81e1e">＋ 代收金額</td><td style="text-align:right"><span id="calcAgIn">+'+fmt(nums.agIn)+'</span></td></tr>'
+    +'<tr><td>－ 代支金額</td><td style="text-align:right"><span id="calcAgOut">-'+fmt(nums.agOut)+'</span></td></tr>'
+    +'<tr><td>＝ 交班金額</td><td style="text-align:right"><b id="calcShiftAmt">'+fmt(shift.cash+nums.total+nums.agIn-nums.agOut)+'</b></td></tr>'
+    +dedInputs
+    +'<tr><td>－ 其他付款</td><td style="text-align:right"><input id="ded_other" type="number" value="'+nums.transfer+'" min="0" style="width:100px;text-align:right;margin:0" oninput="updateCloseCalc()"></td></tr>'
+    +'<tr><td style="color:#888;font-size:14px">（其他付款已自動帶入今日轉帳 '+fmt(nums.transfer)+'，可改）</td><td></td></tr>'
+    +'<tr><td style="color:#0a7d4f">＋ 結帳溢收</td><td style="text-align:right"><input id="closeOver" type="number" value="0" min="0" style="width:100px;text-align:right;margin:0" oninput="updateCloseCalc()"></td></tr>'
+    +'<tr><td>－ 現金投庫</td><td style="text-align:right"><span id="calcDeposit">-'+fmt(depositSum())+'</span></td></tr>'
+    +'<tr><td>＝ 櫃內現金</td><td style="text-align:right"><b id="calcExpected">'+(counted==null?'———':fmt(closeCalc().expected))+'</b></td></tr>'
+    +'<tr><td>－ 人員點收</td><td style="text-align:right"><b id="closeCountedTotal">'+fmt(counted==null?denomTotal('closeDenomQty'):counted)+'</b></td></tr>'
+    +'<tr><td>＝ 現金誤差</td><td style="text-align:right"><b id="calcDiff">'+(counted==null?'———':(function(){var d=closeCalc().diff;return '<span style="color:'+(d===0?'#0a7d4f':'#c81e1e')+'">'+(d===0?'$0':(d>0?'溢收 +'+fmt(d):'短少 '+fmt(d)))+'</span>'})())+'</b></td></tr></table>';
+  var mid='<h3 style="margin:0 0 6px">代收項目</h3><table><tr><th>項目</th><th style="text-align:right">金額</th><th>時間</th><th></th></tr>'+agencyRowsHtml('代收')+'</table>'
+    +'<div style="display:flex;gap:6px;margin-top:6px"><input id="agAddItem_代收" placeholder="項目，例如：代收貨款" style="flex:1;margin:0"><input id="agAddAmt_代收" type="number" placeholder="金額" style="width:90px;margin:0"><button style="padding:8px 12px" onclick="addAgencyClose(\'代收\')">新增</button></div>'
+    +'<h3 style="margin:14px 0 6px">代支項目</h3><table><tr><th>項目</th><th style="text-align:right">金額</th><th>時間</th><th></th></tr>'+agencyRowsHtml('代支')+'</table>'
+    +'<div style="display:flex;gap:6px;margin-top:6px"><input id="agAddItem_代支" placeholder="項目，例如：泰國蝦" style="flex:1;margin:0"><input id="agAddAmt_代支" type="number" placeholder="金額" style="width:90px;margin:0"><button style="padding:8px 12px" onclick="addAgencyClose(\'代支\')">新增</button></div>'
+    +'<h3 style="margin:14px 0 6px">現金投庫</h3><table><tr><th>執行人員</th><th style="text-align:right">金額</th><th>時間</th><th></th></tr>'+depositRowsHtml()+'</table>'
+    +'<div style="display:flex;gap:6px;margin-top:6px"><input id="depAddWho" placeholder="執行人員" style="flex:1;margin:0"><input id="depAddAmt" type="number" placeholder="金額" style="width:90px;margin:0"><button style="padding:8px 12px" onclick="addDeposit()">新增</button></div>';
+  var right='<h3 style="margin:0 0 6px">金額點收</h3>'
+    +'<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><span style="flex:0 0 80px;font-size:17px">信用卡</span><span style="font-size:16px;color:#2f6fb2">刷卡機金額 ＝</span><input id="closeCardAmt" type="number" value="0" min="0" style="flex:1;margin:0;text-align:right" oninput="updateCloseCalc()"></div>'
+    +'<div>'+denomRows('closeDenomQty','updateCloseCalc()',window._closeQtys)+'</div>'
+    +'<div style="display:flex;justify-content:space-between;margin-top:12px;font-size:20px;border-top:1px solid #ccc;padding-top:8px">合計<b id="closeDenomTotal">'+fmt(denomTotal('closeDenomQty'))+'</b></div>';
+  var after='';
   if(counted==null){
-    body.innerHTML='<table>'
-      +'<tr><th>班別</th><td>'+esc(shift.user)+'　'+esc(shift.time)+'</td></tr>'
-      +'<tr><th>交班備用金</th><td>'+fmt(shift.cash)+'</td></tr></table>'
-      +'<div class="note" style="margin:10px 0">交班先盲盤：先數錢箱裡實際有多少錢，不要先看系統應有數，數完再按「算出差額」。每格填張數就好，例如 1000 元有 5 張填 5，不要填 5000。</div>'
-      +'<label>數錢箱（每個面額填幾個）</label><div>'+denomRows('closeDenomQty','updateCloseCash()')+'</div>'
-      +'<div style="display:flex;justify-content:space-between;margin-top:12px;font-size:20px">實點現金<b id="closeCashTotal">$0</b></div>'
-      +'<div style="display:flex;gap:8px;margin-top:14px"><button style="flex:1;padding:14px;font-size:17px;background:#f5c86e;color:#3a2a00" onclick="calcCloseDiff()">算出差額</button></div>'
-      +'<div class="note">作廢的訂單會保留紀錄、營業額歸 0。交班後本班紀錄會保留在今日報表。</div>'
-      +closeHistoryHtml();
-    return;
+    after='<div class="note" style="margin:10px 0">交班先盲盤：先數錢箱裡實際有多少錢，不要先看系統應有數，數完再按「算出差額」。每格填張數就好，例如 1000 元有 5 張填 5，不要填 5000。</div>'
+      +'<div style="display:flex;gap:8px;margin-top:14px"><button style="flex:1;padding:14px;font-size:17px;background:#f5c86e;color:#3a2a00" onclick="calcCloseDiff()">算出差額</button></div>';
+  }else{
+    var c=closeCalc();
+    after=(c.diff!==0?'<div style="margin-top:10px"><label>差異原因（差錢必填）</label><select id="closeReason" style="width:100%;padding:10px;font-size:16px">'+CLOSE_REASONS.map(function(r){return '<option value="'+r+'">'+(r||'請選擇')+'</option>'}).join('')+'</select><label style="margin-top:8px">備註</label><input id="closeNote" placeholder="例如：下午找錯錢 100 元"></div>':'<div class="note" style="margin-top:10px;color:#0a7d4f">帳平，錢都對。</div>')
+      +'<div style="display:flex;gap:8px;margin-top:14px"><button style="flex:1;padding:14px;font-size:17px;background:#f5c86e;color:#3a2a00" onclick="closeShift()">確認交班</button><button style="padding:14px;font-size:16px" onclick="recountClose()">重新數一次</button></div>';
   }
-  var expected=shift.cash+nums.cash+nums.agIn-nums.agOut-nums.exp;
-  var diff=counted-expected;
-  body.innerHTML='<table>'
-    +'<tr><th>班別</th><td>'+esc(shift.user)+'　'+esc(shift.time)+'</td></tr>'
-    +'<tr><th>交班備用金</th><td>'+fmt(shift.cash)+'</td></tr>'
-    +'<tr><th>本班現金銷售</th><td>'+fmt(nums.cash)+'</td></tr>'
-    +'<tr><th>代收／代支</th><td>+'+fmt(nums.agIn)+'／-'+fmt(nums.agOut)+'</td></tr>'
-    +'<tr><th>零用金支出</th><td>'+fmt(nums.exp)+'</td></tr>'
-    +'<tr><th>應有現金</th><td><b>'+fmt(expected)+'</b></td></tr>'
-    +'<tr><th>實點現金</th><td><b>'+fmt(counted)+'</b></td></tr>'
-    +'<tr><th>差額</th><td><b style="color:'+(diff===0?'#0a7d4f':'#c81e1e')+'">'+(diff===0?'帳平 $0':(diff>0?'溢收 +'+fmt(diff):'短少 '+fmt(diff)))+'</b></td></tr></table>'
-    +(diff!==0?'<div style="margin-top:10px"><label>差異原因（差錢必填）</label><select id="closeReason" style="width:100%;padding:10px;font-size:16px">'+CLOSE_REASONS.map(function(r){return '<option value="'+r+'">'+(r||'請選擇')+'</option>'}).join('')+'</select><label style="margin-top:8px">備註</label><input id="closeNote" placeholder="例如：下午找錯錢 100 元"></div>':'<div class="note" style="margin-top:10px;color:#0a7d4f">帳平，錢都對。</div>')
-    +'<div style="display:flex;gap:8px;margin-top:14px"><button style="flex:1;padding:14px;font-size:17px;background:#f5c86e;color:#3a2a00" onclick="closeShift()">確認交班</button><button style="padding:14px;font-size:16px" onclick="recountClose()">重新數一次</button></div>'
-    +closeHistoryHtml();
+  body.innerHTML=tabs+'<div style="margin-bottom:8px;font-size:16px">'+shiftDateLine()+'　&lt;未過帳&gt;　收銀員：'+esc(shift.user)+'　'+esc(shift.time)+'</div>'
+    +'<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px;align-items:start" class="shift3col"><div>'+left+'</div><div>'+mid+'</div><div>'+right+'</div></div>'
+    +after
+    +'<div class="note">作廢的訂單會保留紀錄、營業額歸 0。交班後本班紀錄會保留在今日報表。</div>';
+  updateCloseCalc();
+  var dt=$('closeDenomTotal');if(dt)dt.textContent=fmt(denomTotal('closeDenomQty'));
+}
+function dailyHtml(){
+  var orders=localTodayOrders();
+  var byPay={};var total=0;
+  orders.forEach(function(o){byPay[o.payMethod]=(byPay[o.payMethod]||0)+o.total;total+=o.total});
+  var all=lsGet('anx_orders',[]).filter(function(o){return o.date===todayStr()});
+  var voided=all.filter(function(o){return o.voided});
+  var h=lsGet('anx_close_history',[]).filter(function(r){return (r.time||'').indexOf(todayStr())===0});
+  var html='<div style="margin-bottom:8px;font-size:16px">'+shiftDateLine()+'</div><table>'
+    +'<tr><th>今日訂單</th><td>'+orders.length+' 筆</td></tr>'
+    +'<tr><th>今日銷售總額</th><td><b>'+fmt(total)+'</b></td></tr>'
+    +Object.keys(byPay).map(function(k){return '<tr><th>　'+esc(k)+'</th><td>'+fmt(byPay[k])+'</td></tr>'}).join('')
+    +'<tr><th>作廢訂單</th><td>'+voided.length+' 筆</td></tr>'
+    +'<tr><th>今日交班</th><td>'+(h.length?h.map(function(r){return esc(r.time)+'　'+esc(r.user||'')+'　應有 '+fmt(r.expected)+'　實點 '+fmt(r.actual)+'　'+(r.diff===0?'帳平':(r.diff>0?'溢收 +'+fmt(r.diff):'短少 '+fmt(r.diff)))}).join('<br>'):'尚未交班')+'</td></tr></table>'
+    +'<div class="note">日結在打烊交班後完成：交班頁按「確認交班」，下一班交班會自動帶入前日打烊現金。</div>';
+  return html;
 }
 function closeHistoryHtml(){
   var h=lsGet('anx_close_history',[]);
-  if(!h.length)return '';
-  var html='<h3 style="margin-top:18px">最近交班紀錄</h3><table>';
-  h.slice(0,5).forEach(function(r,i){
-    html+='<tr><th>'+esc(r.time||'')+'</th><td>'+esc(r.user||'')+'　應有 '+fmt(r.expected)+'　實點 '+fmt(r.actual)+'　<b style="color:'+(r.diff===0?'#0a7d4f':'#c81e1e')+'">'+(r.diff===0?'帳平':(r.diff>0?'溢收 +'+fmt(r.diff):'短少 '+fmt(r.diff)))+'</b>'+(r.reason?'　'+esc(r.reason):'')+'</td><td style="width:34px"><button style="padding:6px 10px;font-size:16px" onclick="deleteCloseHistory('+i+')">✕</button></td></tr>';
+  if(!h.length)return '<div class="note">還沒有交班紀錄。</div>';
+  var html='<h3 style="margin-top:6px">最近交班紀錄</h3><table>';
+  h.slice(0,10).forEach(function(r,i){
+    html+='<tr><th>'+esc(r.time||'')+'</th><td>'+esc(r.user||'')+'　應有 '+fmt(r.expected)+'　實點 '+fmt(r.actual)+'　<b style="color:'+(r.diff===0?'#0a7d4f':'#c81e1e')+'">'+(r.diff===0?'帳平':(r.diff>0?'溢收 +'+fmt(r.diff):'短少 '+fmt(r.diff)))+'</b>'+(r.reason?'　'+esc(r.reason):'')+'　已過帳</td><td style="width:34px"><button style="padding:6px 10px;font-size:16px" onclick="deleteCloseHistory('+i+')">✕</button></td></tr>';
   });
   return html+'</table><button style="margin-top:10px;padding:10px 14px;font-size:15px" onclick="clearLocalClose()">清除本機交班紀錄</button>';
 }
@@ -2374,21 +2537,21 @@ function updateCloseCash(){
   var t=$('closeCashTotal');if(t)t.textContent=fmt(total);
 }
 function calcCloseDiff(){
-  var counted=denomTotal('closeDenomQty');
-  var shift=lsGet('anx_shift',null);
-  var nums=shiftNumbers();
-  var expected=shift?shift.cash+nums.cash+nums.agIn-nums.agOut-nums.exp:0;
-  if(counted>0&&counted-expected>50000&&counted>expected*10){
-    alert('實點現金 '+fmt(counted)+'，比應有現金 '+fmt(expected)+' 多太多，應該是把金額填成張數了。1000 元有 5 張就填 5，不是填 5000。請按確定後重新數一次。');
+  var qtys={};document.querySelectorAll('.closeDenomQty').forEach(function(inp){qtys[Number(inp.getAttribute('data-denom'))]=Number(inp.value)||0});
+  window._closeQtys=qtys;
+  var c=closeCalc();
+  if(c.counted>0&&c.counted-c.expected>50000&&c.counted>c.expected*10){
+    alert('實點現金 '+fmt(c.counted)+'，比應有現金 '+fmt(c.expected)+' 多太多，應該是把金額填成張數了。1000 元有 5 張就填 5，不是填 5000。請按確定後重新數一次。');
     window._closeCounted=null;
     renderShift();
     return;
   }
-  window._closeCounted=counted;
+  window._closeCounted=c.counted;
   renderShift();
 }
 function recountClose(){
   window._closeCounted=null;
+  window._closeQtys=null;
   renderShift();
 }
 function openShift(){
@@ -2409,27 +2572,35 @@ function openShift(){
 function closeShift(){
   var shift=lsGet('anx_shift',null);
   if(!shift){renderShift();return}
-  var nums=shiftNumbers();
-  var expected=shift.cash+nums.cash+nums.agIn-nums.agOut-nums.exp;
-  var actual=window._closeCounted!=null?window._closeCounted:0;
-  var diff=actual-expected;
+  var c=closeCalc();
+  var expected=c.expected,actual=c.counted,diff=c.diff;
   var reason='';
   if(diff!==0){
     reason=(($('closeReason')||{}).value||'').trim();
     if(!reason){alert('交班差 '+fmt(diff)+'，請先選差異原因。');return}
   }
   var note=(($('closeNote')||{}).value||'').trim();
-  var rec={time:timeStr(),user:shift.user,float:shift.cash,cashSales:nums.cash,agIn:nums.agIn,agOut:nums.agOut,exp:nums.exp,expected:expected,actual:actual,diff:diff,reason:reason,note:note,openDiff:shift.openDiff||0,openReason:shift.openReason||''};
+  var agList=lsGet('anx_agency',[]).filter(function(a){return a.done&&(!shift.time||a.time>=shift.time)});
+  var agTxt=agList.map(function(a){return a.type+a.item+fmt(a.amt)}).join('、');
+  var depList=lsGet('anx_safe_deposits',[]).filter(function(d){return !shift.time||d.time>=shift.time});
+  var depTxt=depList.map(function(d){return (d.who||'')+fmt(d.amt)}).join('、');
+  var denomTxt=DENOMS.map(function(d){var q=0;document.querySelectorAll('.closeDenomQty').forEach(function(inp){if(Number(inp.getAttribute('data-denom'))===d)q=Number(inp.value)||0});return q?d+'x'+q:null}).filter(Boolean).join('、');
+  var dedTxt=DEDUCT_ROWS.map(function(r){return c.ded[r[0]]?r[1]+fmt(c.ded[r[0]]):null}).filter(Boolean).join('、');
+  var fullNote=['收銀總額'+fmt(c.nums.total),'轉帳／其他付款'+fmt(c.other),dedTxt,('結帳溢收'+fmt(c.over)),('投庫'+fmt(c.deposit)+(depTxt?'（'+depTxt+'）':'')),('刷卡機金額'+fmt(c.cardAmt)),(agTxt?'代收代支：'+agTxt:''),('面額：'+denomTxt),note].filter(Boolean).join('；');
+  var rec={time:timeStr(),user:shift.user,float:shift.cash,cashSales:c.nums.cash,agIn:c.nums.agIn,agOut:c.nums.agOut,exp:0,expected:expected,actual:actual,diff:diff,reason:reason,note:fullNote,openDiff:shift.openDiff||0,openReason:shift.openReason||''};
   lsSet('anx_last_close',rec);
   var h=lsGet('anx_close_history',[]);h.unshift(rec);lsSet('anx_close_history',h.slice(0,30));
   if(APPS_SCRIPT_URL){
     fetch(APPS_SCRIPT_URL,{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify({action:'close',time:rec.time,user:rec.user,float:rec.float,cashSales:rec.cashSales,agIn:rec.agIn,agOut:rec.agOut,exp:rec.exp,expected:rec.expected,actual:rec.actual,diff:rec.diff,reason:rec.reason,note:rec.note,openDiff:rec.openDiff,openReason:rec.openReason})}).catch(function(){});
   }
+  lsSet('anx_safe_deposits',lsGet('anx_safe_deposits',[]).filter(function(d){return shift.time&&d.time<shift.time}));
   lsSet('anx_shift',null);
   window._closeCounted=null;
-  alert('交班完成：應有 '+fmt(expected)+'，實點 '+fmt(actual)+'，差額 '+(diff===0?'帳平 $0':fmt(diff))+'。'+(diff!==0?'原因：'+reason+'。':'')+'這筆已記下來，下一班交班會自動帶入前日打烊 '+fmt(actual)+'。');
+  window._closeQtys=null;
+  alert('交班完成：櫃內現金 '+fmt(expected)+'，人員點收 '+fmt(actual)+'，現金誤差 '+(diff===0?'帳平 $0':fmt(diff))+'。'+(diff!==0?'原因：'+reason+'。':'')+'已過帳，下一班交班會自動帶入前日打烊 '+fmt(actual)+'。');
   renderShift();
 }
+
 // ================= 切換 / 初始化 =================
 function switchView(v,btn){
   document.querySelectorAll('.view').forEach(function(e){e.classList.remove('on')});
