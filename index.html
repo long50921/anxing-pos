@@ -120,15 +120,16 @@ th{color:#64748b}
 .bottomnav button{font-size:16px;padding:12px 2px}
 }
 .oldpos-wrap{overflow-x:auto}
-.oldpos{background:#dfe7f2;border:1px solid #b9c6d8;border-radius:6px;padding:10px;min-width:1020px}
-.oldpos-tabs{display:flex}
+.oldpos{background:#dfe7f2;border:1px solid #b9c6d8;border-radius:6px;padding:10px}
+.oldpos-tabs{display:flex;flex-wrap:wrap}
 .otab{padding:8px 26px;font-size:17px;color:#2f6fb2;background:#cdd8e6;border:1px solid #b9c6d8;border-bottom:none;border-radius:6px 6px 0 0}
 .otab.on{background:#eef3fa;font-weight:700;color:#1f5a96}
-.oldpos-sub{display:flex;justify-content:space-between;align-items:center;gap:10px;background:#eef3fa;border:1px solid #b9c6d8;padding:8px 12px;font-size:16px}
+.oldpos-sub{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px 10px;background:#eef3fa;border:1px solid #b9c6d8;padding:8px 12px;font-size:16px}
 .osub span{margin-left:14px;color:#555}
 .osub span.on{color:#000;font-weight:700}
 .osub span::before{content:'○ ';color:#2f6fb2;font-size:14px}
 .oldpos-grid{display:grid;grid-template-columns:300px 1fr 330px;gap:14px;background:#eef3fa;border:1px solid #b9c6d8;border-top:none;padding:12px}
+@media (max-width:760px){.oldpos-grid{grid-template-columns:1fr}}
 .crow{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:7px 4px;font-size:18px;border-bottom:1px solid #d5deea}
 .crow.red .clab,.crow.red .cval{color:#c81e1e}
 .crow .cval{font-weight:700;text-align:right;min-width:80px}
@@ -2264,31 +2265,28 @@ function copyTodayOrders(){
 }
 function fallbackCopy(txt){var ta=document.createElement('textarea');ta.value=txt;document.body.appendChild(ta);ta.select();try{document.execCommand('copy');alert('已複製今日訂單')}catch(e){alert(txt)}document.body.removeChild(ta)}
 // ================= 交班對帳：照舊 POS「交班作業」一模一樣 =================
-// 一頁就是照片那樣：上方頁籤列、日期班別列，左＝交班計算、中＝代收／代支／
-// 現金投庫、右＝金額點收。數字全部直接顯示，不用先按算出差額。
+// 交班頁永遠就是照片那一頁，不用先開班才看得到：上方頁籤列、日期班別列，
+// 左＝交班計算、中＝代收／代支／現金投庫、右＝金額點收。數字全部直接顯示，
+// 不用先按算出差額。還沒開班也一樣是這一頁：營業本金自動帶入前日打烊現金
+// （上一班交班實點），沒有前日紀錄就自己填；右邊數完錢箱、誤差是 0 就按
+// 「開班」。開了班同一頁繼續用，底部變成「確認交班」。
 // 算式：交班金額＝營業本金＋收銀金額（今日銷售總額）＋代收－代支；
 // 櫃內現金＝交班金額－各付款扣款（已開立／記帳／第三方／線上／信用卡／
 // 其他付款，轉帳銷售自動帶入其他付款）＋結帳溢收－現金投庫；
-// 現金誤差＝人員點收－櫃內現金。
-// 代收／代支只算本班的（項目時間不早於開班時間）；投庫同為本班，交班後清空。
+// 現金誤差＝人員點收－櫃內現金。開班時誤差＝實點－營業本金，差錢一樣要選原因。
+// 代收／代支／投庫只算本班的（還沒開班就只算今天的），投庫交班後清空。
 var DENOMS=[2000,1000,500,200,100,50,20,10,5,1];
 var CLOSE_REASONS=['','找錯錢','付款方式按錯','代墊未登記','錢箱現金被動用','其他'];
 var DEDUCT_ROWS=[['issued','已開立支付'],['credit','記帳金額'],['third','第三方支付'],['online','線上付款'],['card','信用卡付款']];
 function pnum(n){return n?String(Math.round(n)):''}
 function timeStrS(d){d=d||new Date();return todayStr(d)+' '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')+':'+String(d.getSeconds()).padStart(2,'0')}
 function timeOnly(t){return (t||'').split(' ')[1]||t||''}
-function denomRows(cls,oninput){
-  return DENOMS.map(function(d){return '<div style="display:flex;align-items:center;gap:8px;margin-top:6px"><span style="flex:0 0 80px;font-size:17px">'+d+' 元</span><input type="number" class="'+cls+'" data-denom="'+d+'" value="0" min="0" style="flex:0 0 80px;margin:0" oninput="'+oninput+'"><span style="flex:0 0 24px;text-align:center;font-size:17px">個</span><b style="flex:0 0 90px;text-align:right" id="'+cls+'Sub'+d+'">$0</b></div>'}).join('');
-}
-function denomTotal(cls){
-  var total=0;
-  document.querySelectorAll('.'+cls).forEach(function(inp){
-    var d=Number(inp.getAttribute('data-denom'))||0;
-    var q=Math.max(0,Number(inp.value)||0);
-    var sub=d*q;total+=sub;
-    var s=$(cls+'Sub'+d);if(s)s.textContent=fmt(sub);
-  });
-  return total;
+function effectiveFloat(){
+  var shift=lsGet('anx_shift',null);
+  if(shift)return shift.cash;
+  var lc=lastClose();
+  if(lc)return lc.actual;
+  return Math.max(0,Number((($('openFloat')||{}).value)||0));
 }
 function shiftSales(){
   var orders=localTodayOrders();
@@ -2298,7 +2296,7 @@ function shiftSales(){
 }
 function shiftAgency(){
   var shift=lsGet('anx_shift',null);
-  var since=shift?shift.time:'';
+  var since=shift?shift.time:todayStr();
   var agIn=0,agOut=0;
   lsGet('anx_agency',[]).forEach(function(a){
     if(!a.done)return;
@@ -2309,7 +2307,7 @@ function shiftAgency(){
 }
 function depositSum(){
   var shift=lsGet('anx_shift',null);
-  var since=shift?shift.time:'';
+  var since=shift?shift.time:todayStr();
   var s=0;
   lsGet('anx_safe_deposits',[]).forEach(function(d){if(since&&d.time<since)return;s+=d.amt});
   return s;
@@ -2351,7 +2349,8 @@ function closeVals(){
   var over=Math.max(0,Number((($('closeOver')||{}).value)||0));
   var cardAmt=Math.max(0,Number((($('closeCardAmt')||{}).value)||0));
   var deposit=depositSum();
-  var shiftAmt=shift?shift.cash+nums.total+nums.agIn-nums.agOut:0;
+  var floatVal=effectiveFloat();
+  var shiftAmt=floatVal+nums.total+nums.agIn-nums.agOut;
   var expected=shiftAmt-deductTotal+over-deposit;
   var counted=0,anyQty=false;
   document.querySelectorAll('.closeDenomQty').forEach(function(inp){
@@ -2361,7 +2360,7 @@ function closeVals(){
     counted+=d*q;
     var s=$('closeDenomSub'+d);if(s)s.textContent=String(d*q);
   });
-  return {shift:shift,nums:nums,ded:ded,other:other,deductTotal:deductTotal,over:over,cardAmt:cardAmt,deposit:deposit,shiftAmt:shiftAmt,expected:expected,counted:counted,anyQty:anyQty,diff:counted-expected};
+  return {shift:shift,nums:nums,ded:ded,other:other,deductTotal:deductTotal,over:over,cardAmt:cardAmt,deposit:deposit,floatVal:floatVal,shiftAmt:shiftAmt,expected:expected,counted:counted,anyQty:anyQty,diff:counted-expected};
 }
 function updateCloseReplica(){
   var c=closeVals();
@@ -2391,7 +2390,7 @@ function selectDepRow(el,idx){
 }
 function agencyRowsHtml(type){
   var shift=lsGet('anx_shift',null);
-  var since=shift?shift.time:'';
+  var since=shift?shift.time:todayStr();
   var list=lsGet('anx_agency',[]);
   var rows='',n=0;
   list.forEach(function(a,i){
@@ -2406,7 +2405,7 @@ function agencyRowsHtml(type){
 }
 function depositRowsHtml(){
   var shift=lsGet('anx_shift',null);
-  var since=shift?shift.time:'';
+  var since=shift?shift.time:todayStr();
   var rows='',n=0;
   lsGet('anx_safe_deposits',[]).forEach(function(d,i){
     if(since&&d.time<since)return;
@@ -2467,35 +2466,20 @@ function settleAgencyClose(i){
 }
 function renderShift(){
   var shift=lsGet('anx_shift',null);
-  var body=$('shiftBody');
-  if(!shift){
-    var lc=lastClose();
-    var prevHtml;
-    if(lc){
-      prevHtml='<div style="background:#eef6ff;border:1px solid #bcd6f5;border-radius:8px;padding:10px;margin-bottom:10px">前日打烊現金：<b>'+fmt(lc.actual)+'</b>（'+esc(lc.user||'')+'　'+esc(lc.time||'')+' 交班實點）</div><input id="prevCloseCash" type="hidden" value="'+lc.actual+'">';
-    }else{
-      prevHtml='<div class="note" style="margin-bottom:10px">無前日交班紀錄，請手動填寫前日打烊現金。</div><label>前日打烊現金</label><input id="prevCloseCash" type="number" value="0" style="max-width:160px" oninput="updateShiftCash()">';
-    }
-    body.innerHTML='<label>收銀員</label><input id="shiftUser" placeholder="例如：龍龍">'
-      +prevHtml
-      +'<label>數今天錢箱（每個面額填幾個，例如 1000 元有 5 張填 5，不要填金額）</label><div>'+denomRows('shiftDenomQty','updateShiftCash()')+'</div>'
-      +'<div style="display:flex;justify-content:space-between;margin-top:12px;font-size:20px">實點備用金<b id="shiftCashTotal">$0</b></div>'
-      +'<div id="openDiffBox" style="margin-top:10px"></div>'
-      +'<div id="openReasonBox" style="display:none;margin-top:10px"><label>差異原因（差錢必填）</label><select id="openReason" style="width:100%;padding:10px;font-size:16px">'+CLOSE_REASONS.map(function(r){return '<option value="'+r+'">'+(r||'請選擇')+'</option>'}).join('')+'</select><label style="margin-top:8px">備註</label><input id="openNote" placeholder="例如：昨晚少找客人 100 元"></div>'
-      +'<input id="shiftCash" type="hidden" value="0">'
-      +'<div class="btnrow" style="display:flex;gap:8px;margin-top:14px"><button style="flex:1;padding:14px;font-size:17px;background:#2fd6a3;color:#053b2a" onclick="openShift()">交班</button></div>'
-      +'<div class="note">還沒交班，請先交班再結帳。交班後錢箱就歸這位收銀員，差額會記在交班紀錄裡。</div>';
-    updateShiftCash();
-    if(!lc&&!window._lastCloseFetched){window._lastCloseFetched=true;fetchLastClose(function(){renderShift()})}
-    return;
-  }
+  var lc=lastClose();
+  var floatVal=shift?shift.cash:(lc?lc.actual:0);
+  var hasFloat=!!shift||!!lc;
   var nums=shiftNumbers();
-  var shiftAmt=shift.cash+nums.total+nums.agIn-nums.agOut;
-  var expected0=shiftAmt-nums.transfer-depositSum();
+  var deposit=depositSum();
+  var shiftAmt=floatVal+nums.total+nums.agIn-nums.agOut;
+  var expected0=shiftAmt-nums.transfer-deposit;
+  var floatRow=hasFloat
+    ?'<div class="crow"><button class="obtn" type="button">營業本金</button><span class="cval">'+floatVal+'</span></div>'
+    :'<div class="crow"><button class="obtn" type="button">營業本金</button><input id="openFloat" type="number" class="cinput" value="" placeholder="填備用金" oninput="updateCloseReplica()"></div>';
   var dedInputs=DEDUCT_ROWS.map(function(r){
     return '<div class="crow"><span class="clab">－ '+r[1]+'</span><input id="ded_'+r[0]+'" type="number" class="cinput" value="" min="0" oninput="updateCloseReplica()"></div>';
   }).join('');
-  var left='<div class="crow"><button class="obtn" type="button">營業本金</button><span class="cval">'+shift.cash+'</span></div>'
+  var left=floatRow
     +'<div class="crow red"><span class="clab">＋ 收銀金額</span><span class="cval">'+nums.total+'</span></div>'
     +'<div class="crow red"><span class="clab">＋ 代收金額</span><span class="cval" id="calcAgIn">'+(nums.agIn?'+'+nums.agIn:'')+'</span></div>'
     +'<div class="crow"><span class="clab">－ 代支金額</span><span class="cval" id="calcAgOut">'+(nums.agOut?'-'+nums.agOut:'')+'</span></div>'
@@ -2503,7 +2487,7 @@ function renderShift(){
     +dedInputs
     +'<div class="crow"><span class="clab">－ 其他付款</span><input id="ded_other" type="number" class="cinput" value="'+pnum(nums.transfer)+'" min="0" oninput="updateCloseReplica()"></div>'
     +'<div class="crow red"><span class="clab">＋ 結帳溢收</span><input id="closeOver" type="number" class="cinput" value="" min="0" oninput="updateCloseReplica()"></div>'
-    +'<div class="crow"><span class="clab">－ 現金投庫</span><span class="cval" id="calcDeposit">'+(depositSum()?'-'+depositSum():'')+'</span></div>'
+    +'<div class="crow"><span class="clab">－ 現金投庫</span><span class="cval" id="calcDeposit">'+(deposit?'-'+deposit:'')+'</span></div>'
     +'<div class="crow eq"><span class="clab">＝ 櫃內現金</span><span class="cval" id="calcExpected">'+expected0+'</span></div>'
     +'<div class="crow"><span class="clab">－ 人員點收</span><span class="cval" id="calcCounted"></span></div>'
     +'<div class="crow red"><span class="clab">＝ 現金誤差</span><span class="cval" id="calcDiff"></span></div>'
@@ -2524,13 +2508,26 @@ function renderShift(){
     +'<div class="denomrow"><button class="obtn" type="button">信用卡</button><span style="color:#2f6fb2;font-size:17px">刷卡機金額</span><span>＝</span><input id="closeCardAmt" type="number" class="cinput" value="" min="0" style="flex:1" oninput="updateCloseReplica()"></div>'
     +denomHtml
     +'<div class="d total"><span>合計：</span><span id="closeDenomTotal">0</span></div></div>';
-  body.innerHTML='<div class="oldpos-wrap"><div class="oldpos">'
+  var subRight=shift
+    ?'<span>收銀員：'+esc(shift.user)+'</span>'
+    :'<span>收銀員 <input id="shiftUser" placeholder="例如：龍龍" style="width:110px;padding:6px 8px;font-size:16px;border:1px solid #9fb0c6;border-radius:4px"></span>';
+  var footBtn=shift
+    ?'<button style="flex:1;padding:14px;font-size:19px;background:#f5c86e;color:#3a2a00" onclick="closeShift()">確認交班</button>'
+    :'<button style="flex:1;padding:14px;font-size:19px;background:#2fd6a3;color:#053b2a" onclick="openShiftUnified()">開班</button>';
+  var footNote=shift
+    ?''
+    :'<div class="note">還沒開班。營業本金已自動帶入前日打烊現金；右邊數完錢箱，誤差是 0 就按開班。</div>';
+  var cancelBtn=shift
+    ?'<div style="margin-top:8px;text-align:right"><button id="cancelShiftBtn" style="padding:6px 10px;font-size:13px;background:none;border:none;color:#888;text-decoration:underline" onclick="cancelShift()">取消開班（這班開錯了，不記帳）</button></div>'
+    :'';
+  $('shiftBody').innerHTML='<div class="oldpos-wrap"><div class="oldpos">'
     +'<div class="oldpos-tabs"><span class="otab on">交班作業</span><span class="otab">日結作業</span><span class="otab" style="margin-left:auto">歷史紀錄</span></div>'
-    +'<div class="oldpos-sub"><span>&lt;未過帳&gt;　'+shiftDateLine()+'</span><span class="osub"><span>當班資訊</span><span>銷售明細</span><span class="on">現金點收</span></span></div>'
+    +'<div class="oldpos-sub"><span>&lt;未過帳&gt;　'+shiftDateLine()+'</span>'+subRight+'<span class="osub"><span>當班資訊</span><span>銷售明細</span><span class="on">現金點收</span></span></div>'
     +'<div class="oldpos-grid"><div class="op-col">'+left+'</div><div class="op-col">'+mid+'</div><div class="op-col">'+right+'</div></div>'
-    +'<div style="display:flex;gap:10px;margin-top:12px"><button style="flex:1;padding:14px;font-size:19px;background:#f5c86e;color:#3a2a00" onclick="closeShift()">確認交班</button></div>'
-    +'<div style="margin-top:8px;text-align:right"><button id="cancelShiftBtn" style="padding:6px 10px;font-size:13px;background:none;border:none;color:#888;text-decoration:underline" onclick="cancelShift()">取消開班（這班開錯了，不記帳）</button></div>'
+    +'<div style="display:flex;gap:10px;margin-top:12px">'+footBtn+'</div>'
+    +footNote+cancelBtn
     +'</div></div>';
+  if(!shift&&!lc&&!window._lastCloseFetched){window._lastCloseFetched=true;fetchLastClose(function(){renderShift()})}
 }
 function cancelShift(){
   if(!window._cancelArmed){
@@ -2544,32 +2541,19 @@ function cancelShift(){
   window._closeQtys=null;
   renderShift();
 }
-function updateShiftCash(){
-  var total=denomTotal('shiftDenomQty');
-  var hid=$('shiftCash');if(hid)hid.value=total;
-  var t=$('shiftCashTotal');if(t)t.textContent=fmt(total);
-  var prev=Number(($('prevCloseCash')||{}).value)||0;
-  var diff=total-prev;
-  var box=$('openDiffBox');
-  if(box){
-    box.innerHTML=diff===0
-      ?'<div style="background:#e6f7ee;border:1px solid #7fd6a8;border-radius:8px;padding:10px;font-size:18px">差額 <b>$0</b>，帳平，可以交班。</div>'
-      :'<div style="background:#fdecec;border:1px solid #f0a8a8;border-radius:8px;padding:10px;font-size:18px">差額 <b style="color:#c81e1e">'+(diff>0?'溢收 +'+fmt(diff):'短少 '+fmt(diff))+'</b>（前日打烊 '+fmt(prev)+'，實點 '+fmt(total)+'），請填寫差異原因。</div>';
-  }
-  var rb=$('openReasonBox');if(rb)rb.style.display=diff===0?'none':'block';
-}
-function openShift(){
-  var u=$('shiftUser').value.trim()||'收銀員';
-  var c=Number($('shiftCash').value)||0;
-  var prev=Number(($('prevCloseCash')||{}).value)||0;
-  var diff=c-prev;
+function openShiftUnified(){
+  var u=(($('shiftUser')||{}).value||'').trim()||'收銀員';
+  var c=closeVals();
+  var floatVal=c.floatVal;
+  if(!c.anyQty&&floatVal<=0){alert('請先填營業本金，或在右邊數錢箱。');return}
+  var cash=c.anyQty?c.counted:floatVal;
   var reason='';
-  if(diff!==0){
-    reason=(($('openReason')||{}).value||'').trim();
-    if(!reason){alert('交班差 '+fmt(diff)+'，請先選差異原因。');return}
+  if(c.anyQty&&c.diff!==0){
+    reason=(($('closeReason')||{}).value||'').trim();
+    if(!reason){alert('實點跟營業本金差 '+c.diff+'，請先選差異原因。');return}
   }
-  var note=(($('openNote')||{}).value||'').trim();
-  lsSet('anx_shift',{user:u,cash:c,time:timeStr(),prevClose:prev,openDiff:diff,openReason:reason,openNote:note});
+  var note=(($('closeNote')||{}).value||'').trim();
+  lsSet('anx_shift',{user:u,cash:cash,time:timeStr(),prevClose:floatVal,openDiff:(c.anyQty?c.diff:0),openReason:reason,openNote:note});
   renderShift();
 }
 function closeShift(){
