@@ -2471,6 +2471,7 @@ function renderShift(){
   body.innerHTML=tabs+'<div style="margin-bottom:8px;font-size:16px">'+shiftDateLine()+'　&lt;未過帳&gt;　收銀員：'+esc(shift.user)+'　'+esc(shift.time)+'</div>'
     +'<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px;align-items:start" class="shift3col"><div>'+left+'</div><div>'+mid+'</div><div>'+right+'</div></div>'
     +after
+    +'<div style="margin-top:10px"><button style="padding:8px 12px;font-size:14px" onclick="cancelShift()">取消開班（這班開錯了，不記帳）</button></div>'
     +'<div class="note">作廢的訂單會保留紀錄、營業額歸 0。交班後本班紀錄會保留在今日報表。</div>';
   updateCloseCalc();
   var dt=$('closeDenomTotal');if(dt)dt.textContent=fmt(denomTotal('closeDenomQty'));
@@ -2547,6 +2548,13 @@ function calcCloseDiff(){
     return;
   }
   window._closeCounted=c.counted;
+  renderShift();
+}
+function cancelShift(){
+  if(!confirm('確定取消這班嗎？這班還沒交班，不會寫進試算表，錢箱要重新數。'))return;
+  lsSet('anx_shift',null);
+  window._closeCounted=null;
+  window._closeQtys=null;
   renderShift();
 }
 function recountClose(){
