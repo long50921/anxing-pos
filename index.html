@@ -2464,6 +2464,35 @@ function settleAgencyClose(i){
   if(list[i]){list[i].done=true;list[i].time=timeStrS();lsSet('anx_agency',list)}
   renderShift();
 }
+function setShiftTab(t){window._shiftTab=t;renderShift()}
+function dailyHtml(){
+  var nums=shiftNumbers();
+  var t=todayStr();
+  var voids=lsGet('anx_orders',[]).filter(function(o){return o.date===t&&o.voided}).length;
+  var closes=lsGet('anx_close_history',[]).filter(function(r){return (r.time||'').indexOf(t)===0});
+  var rows=[['今日銷售總額',nums.total],['現金銷售',nums.cash],['轉帳銷售',nums.transfer],['代收',nums.agIn],['代支',nums.agOut],['作廢',voids+' 筆']].map(function(r){return '<div class="crow"><span class="clab">'+r[0]+'</span><span class="cval">'+r[1]+'</span></div>'}).join('');
+  var crows=closes.length?closes.map(function(r){return '<div class="crow"><span class="clab">'+esc(r.time)+'　'+esc(r.user||'')+'</span><span class="cval">櫃內 '+r.expected+'／實點 '+r.actual+'／誤差 '+(r.diff===0?'0':r.diff)+'</span></div>'}).join(''):'<div class="crow"><span class="clab">今日還沒有交班紀錄</span><span class="cval"></span></div>';
+  return '<div class="oldpos-grid" style="grid-template-columns:1fr"><div class="op-col"><div class="op-sec-head"><span>日結作業（今日）</span></div>'+rows+'<div class="op-sec-head" style="margin-top:14px"><span>今日交班</span></div>'+crows+'</div></div>';
+}
+function historyHtml(){
+  var list=lsGet('anx_close_history',[]);
+  var rows=list.length?list.map(function(r,i){return '<div class="crow"><span class="clab">'+esc(r.time)+'　'+esc(r.user||'')+'<br><span style="font-size:14px;color:#666">櫃內 '+r.expected+'／實點 '+r.actual+'／誤差 '+(r.diff===0?'帳平 0':r.diff)+(r.reason?'／'+esc(r.reason):'')+'</span></span><span><button class="minibtn" onclick="deleteCloseHistory('+i+')">✕</button></span></div>'}).join(''):'<div class="crow"><span class="clab">還沒有交班紀錄</span><span class="cval"></span></div>';
+  return '<div class="oldpos-grid" style="grid-template-columns:1fr"><div class="op-col"><div class="op-sec-head"><span>歷史紀錄（最近交班）</span><span><button class="obtn mini" onclick="clearLocalClose()">清除本機紀錄</button></span></div>'+rows+'<div class="note">這裡只刪這台裝置上的紀錄，試算表「交班紀錄」裡的還在，後台也看得到。</div></div></div>';
+}
+function deleteCloseHistory(i){
+  var h=lsGet('anx_close_history',[]);
+  if(!h[i])return;
+  if(!confirm('確定刪除 '+h[i].time+' 這筆交班紀錄嗎？（只刪本機，試算表的不動）'))return;
+  var t=h[i].time;
+  h.splice(i,1);lsSet('anx_close_history',h);
+  var lc=lastClose();
+  if(lc&&lc.time===t)lsSet('anx_last_close',h[0]||null);
+  renderShift();
+}
+function clearLocalClose(){
+  if(!confirm('確定清除這台裝置上的全部交班紀錄嗎？試算表的不動。'))return;
+  lsSet('anx_close_history',[]);lsSet('anx_last_close',null);renderShift();
+}
 function renderShift(){
   var shift=lsGet('anx_shift',null);
   var lc=lastClose();
@@ -2513,19 +2542,22 @@ function renderShift(){
     :'<span>收銀員 <input id="shiftUser" placeholder="例如：龍龍" style="width:110px;padding:6px 8px;font-size:16px;border:1px solid #9fb0c6;border-radius:4px"></span>';
   var footBtn=shift
     ?'<button style="flex:1;padding:14px;font-size:19px;background:#f5c86e;color:#3a2a00" onclick="closeShift()">確認交班</button>'
-    :'<button style="flex:1;padding:14px;font-size:19px;background:#2fd6a3;color:#053b2a" onclick="openShiftUnified()">開班</button>';
+    :'<button style="flex:1;padding:14px;font-size:19px;background:#2fd6a3;color:#053b2a" onclick="openShiftUnified()">交班</button>';
   var footNote=shift
     ?''
-    :'<div class="note">還沒開班。營業本金已自動帶入前日打烊現金；右邊數完錢箱，誤差是 0 就按開班。</div>';
+    :'<div class="note">還沒交班。營業本金已自動帶入前日打烊現金；右邊數完錢箱，誤差是 0 就按交班。</div>';
   var cancelBtn=shift
     ?'<div style="margin-top:8px;text-align:right"><button id="cancelShiftBtn" style="padding:6px 10px;font-size:13px;background:none;border:none;color:#888;text-decoration:underline" onclick="cancelShift()">取消開班（這班開錯了，不記帳）</button></div>'
     :'';
+  var tab=window._shiftTab||'close';
+  var tabHtml='<div class="oldpos-tabs"><span class="otab'+(tab==='close'?' on':'')+'" onclick="setShiftTab(\'close\')">交班作業</span><span class="otab'+(tab==='daily'?' on':'')+'" onclick="setShiftTab(\'daily\')">日結作業</span><span class="otab'+(tab==='history'?' on':'')+'" style="margin-left:auto" onclick="setShiftTab(\'history\')">歷史紀錄</span></div>';
+  var gridHtml=tab==='daily'?dailyHtml():tab==='history'?historyHtml():'<div class="oldpos-grid"><div class="op-col">'+left+'</div><div class="op-col">'+mid+'</div><div class="op-col">'+right+'</div></div>';
+  var footHtml=tab==='close'?'<div style="display:flex;gap:10px;margin-top:12px">'+footBtn+'</div>'+footNote+cancelBtn:'';
   $('shiftBody').innerHTML='<div class="oldpos-wrap"><div class="oldpos">'
-    +'<div class="oldpos-tabs"><span class="otab on">交班作業</span><span class="otab">日結作業</span><span class="otab" style="margin-left:auto">歷史紀錄</span></div>'
+    +tabHtml
     +'<div class="oldpos-sub"><span>&lt;未過帳&gt;　'+shiftDateLine()+'</span>'+subRight+'<span class="osub"><span>當班資訊</span><span>銷售明細</span><span class="on">現金點收</span></span></div>'
-    +'<div class="oldpos-grid"><div class="op-col">'+left+'</div><div class="op-col">'+mid+'</div><div class="op-col">'+right+'</div></div>'
-    +'<div style="display:flex;gap:10px;margin-top:12px">'+footBtn+'</div>'
-    +footNote+cancelBtn
+    +gridHtml
+    +footHtml
     +'</div></div>';
   if(!shift&&!lc&&!window._lastCloseFetched){window._lastCloseFetched=true;fetchLastClose(function(){renderShift()})}
 }
