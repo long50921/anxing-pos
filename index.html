@@ -1917,7 +1917,7 @@ function openVoid(){
   openModal('<h2>單據作廢<button class="close" onclick="closeModal()">關閉</button></h2><div>作廢的訂單會保留紀錄、營業額歸 0。注意：作廢只改這台裝置的紀錄，試算表上的那筆請再手動處理。</div>'
     +orders.slice(0,20).map(function(o){return '<div class="checkline" onclick="voidOrder(\''+o.id+'\')"><span style="flex:1">'+esc(o.id)+'　'+esc(o.time)+'　'+fmt(o.total)+'</span><span>作廢 ›</span></div>'}).join(''));
 }
-function voidOrder(id){if(!confirm('確定作廢 '+id+' 嗎？'))return;var os=lsGet('anx_orders',[]);os.forEach(function(o){if(o.id===id)o.voided=true});lsSet('anx_orders',os);closeModal();alert(id+' 已作廢')}
+function voidOrder(id){if(!confirm('確定作廢 '+id+' 嗎？'))return;var os=lsGet('anx_orders',[]);os.forEach(function(o){if(o.id===id)o.voided=true});lsSet('anx_orders',os);_sheetOrders=null;postSheet({action:'voidOrder',id:id});closeModal();alert(id+' 已作廢')}
 function openDrawer(){
   var logs=lsGet('anx_drawer',[]);var today=todayStr();
   var n=logs.filter(function(l){return l.date===today}).length+1;
@@ -2269,7 +2269,9 @@ function fallbackCopy(txt){var ta=document.createElement('textarea');ta.value=tx
 // 左＝交班計算、中＝代收／代支／現金投庫、右＝金額點收。數字全部直接顯示，
 // 不用先按算出差額。還沒開班也一樣是這一頁：營業本金自動帶入前日打烊現金
 // （上一班交班實點），沒有前日紀錄就自己填；右邊數完錢箱、誤差是 0 就按
-// 「開班」。開了班同一頁繼續用，底部變成「確認交班」。
+// 「交班」。開了班同一頁繼續用，底部變成「確認交班」。
+// 數字全部讀試算表：訂單走 gviz 讀「結帳紀錄」，代收代支／投庫／開班走
+// Apps Script 讀寫，任何裝置（店裡電腦、手機）看到的都是同一份數字。
 // 算式：交班金額＝營業本金＋收銀金額（今日銷售總額）＋代收－代支；
 // 櫃內現金＝交班金額－各付款扣款（已開立／記帳／第三方／線上／信用卡／
 // 其他付款，轉帳銷售自動帶入其他付款）＋結帳溢收－現金投庫；
@@ -2288,8 +2290,59 @@ function effectiveFloat(){
   if(lc)return lc.actual;
   return Math.max(0,Number((($('openFloat')||{}).value)||0));
 }
+function newId(p){return p+Date.now().toString(36)+Math.floor(Math.random()*1296).toString(36)}
+function postSheet(obj){if(!APPS_SCRIPT_URL)return;fetch(APPS_SCRIPT_URL,{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify(obj)}).catch(function(){})}
+function getSheet(action,cb){if(!APPS_SCRIPT_URL){cb(null);return}fetch(APPS_SCRIPT_URL+'?action='+action).then(function(r){return r.json()}).then(function(d){cb(d&&d.ok?d:null)}).catch(function(){cb(null)})}
+function ensureIds(){
+  var ag=lsGet('anx_agency',[]),chg=false;
+  ag.forEach(function(a){if(!a.id){a.id=newId('AG');chg=true}});
+  if(chg)lsSet('anx_agency',ag);
+  var dp=lsGet('anx_safe_deposits',[]);chg=false;
+  dp.forEach(function(d){if(!d.id){d.id=newId('DP');chg=true}});
+  if(chg)lsSet('anx_safe_deposits',dp);
+}
+// 試算表來的資料快取：訂單走 gviz、代收代支／投庫／開班走 Apps Script。
+// 本機是第一手，試算表補齊其他裝置的資料，兩邊用編號認同一筆。
+var _sheetOrders=null,_sheetAgency=null,_sheetDeposits=null,_sheetShift=null,_sheetSyncAt=0;
+function allTodayOrders(){
+  var local=localTodayOrders();
+  if(!_sheetOrders)return local;
+  return mergeAllOrders(_sheetOrders).filter(function(o){return o.date===todayStr()});
+}
+function mergeById(local,sheet){
+  var seen={},out=[];
+  (local||[]).forEach(function(a){if(a.id){if(!seen[a.id]){seen[a.id]=true;out.push(a)}}else out.push(a)});
+  (sheet||[]).forEach(function(a){if(a.id&&!seen[a.id]){seen[a.id]=true;out.push(a)}});
+  out.sort(function(a,b){return String(b.time).localeCompare(String(a.time))});
+  return out;
+}
+function allAgency(){return mergeById(lsGet('anx_agency',[]),_sheetAgency)}
+function allDeposits(){return mergeById(lsGet('anx_safe_deposits',[]),_sheetDeposits)}
+function syncSheetData(){
+  if(!APPS_SCRIPT_URL)return;
+  if(window._sheetSyncRunning)return;
+  window._sheetSyncRunning=true;
+  ensureIds();
+  var done=0;
+  function fin(){done++;if(done<4)return;window._sheetSyncRunning=false;_sheetSyncAt=Date.now();adoptSheetShift();if(document.querySelector('#view-shift.on'))renderShift();}
+  loadSheetOrders(true,function(list){_sheetOrders=list||[];fin()});
+  getSheet('getAgency',function(d){_sheetAgency=d?d.rows:[];fin()});
+  getSheet('getDeposits',function(d){_sheetDeposits=d?d.rows:[];fin()});
+  getSheet('getShift',function(d){_sheetShift=d?d.record:null;window._sheetShiftOk=!!d;fin()});
+  if(!lsGet('anx_shift',null)&&Date.now()-(_sheetSyncAt||0)>30000){fetchLastClose(function(){if(document.querySelector('#view-shift.on'))renderShift()})}
+}
+function adoptSheetShift(){
+  var local=lsGet('anx_shift',null);
+  if(local){
+    if(local.fromSheet&&window._sheetShiftOk&&!_sheetShift)lsSet('anx_shift',null);
+    return;
+  }
+  if(_sheetShift){
+    lsSet('anx_shift',{user:_sheetShift.user,cash:_sheetShift.cash,time:_sheetShift.time,prevClose:_sheetShift.prevClose,openDiff:_sheetShift.openDiff,openReason:_sheetShift.openReason,openNote:_sheetShift.openNote,shiftId:_sheetShift.id,fromSheet:true});
+  }
+}
 function shiftSales(){
-  var orders=localTodayOrders();
+  var orders=allTodayOrders();
   var cash=0,transfer=0,total=0;
   orders.forEach(function(o){total+=o.total;if(o.payMethod==='現金')cash+=o.total;else transfer+=o.total});
   return {total:total,cash:cash,transfer:transfer};
@@ -2298,7 +2351,7 @@ function shiftAgency(){
   var shift=lsGet('anx_shift',null);
   var since=shift?shift.time:todayStr();
   var agIn=0,agOut=0;
-  lsGet('anx_agency',[]).forEach(function(a){
+  allAgency().forEach(function(a){
     if(!a.done)return;
     if(since&&a.time<since)return;
     if(a.type==='代收')agIn+=a.amt;else agOut+=a.amt;
@@ -2309,7 +2362,7 @@ function depositSum(){
   var shift=lsGet('anx_shift',null);
   var since=shift?shift.time:todayStr();
   var s=0;
-  lsGet('anx_safe_deposits',[]).forEach(function(d){if(since&&d.time<since)return;s+=d.amt});
+  allDeposits().forEach(function(d){if(since&&d.time<since)return;s+=d.amt});
   return s;
 }
 function shiftNumbers(){
@@ -2376,14 +2429,14 @@ function updateCloseReplica(){
   set('closeDenomTotal',String(c.counted));
   var rr=$('closeReasonRow');if(rr)rr.style.display=(c.anyQty&&c.diff!==0)?'block':'none';
 }
-function selectAgencyRow(el,type,idx){
-  window._selAgency={type:type,idx:idx};
-  window._selDep=-1;
+function selectAgencyRow(el,type,id){
+  window._selAgency={type:type,id:id};
+  window._selDep=null;
   document.querySelectorAll('.op-table tr[data-row]').forEach(function(tr){tr.classList.remove('sel')});
   if(el)el.classList.add('sel');
 }
-function selectDepRow(el,idx){
-  window._selDep=idx;
+function selectDepRow(el,id){
+  window._selDep=id;
   window._selAgency=null;
   document.querySelectorAll('.op-table tr[data-row]').forEach(function(tr){tr.classList.remove('sel')});
   if(el)el.classList.add('sel');
@@ -2391,14 +2444,14 @@ function selectDepRow(el,idx){
 function agencyRowsHtml(type){
   var shift=lsGet('anx_shift',null);
   var since=shift?shift.time:todayStr();
-  var list=lsGet('anx_agency',[]);
+  var list=allAgency();
   var rows='',n=0;
-  list.forEach(function(a,i){
+  list.forEach(function(a){
     if(a.type!==type)return;
     if(since&&a.time<since)return;
     n++;
-    var sel=window._selAgency&&window._selAgency.type===type&&window._selAgency.idx===i;
-    rows+='<tr data-row onclick="selectAgencyRow(this,\''+type+'\','+i+')"'+(sel?' class="sel"':'')+'><td>'+esc(a.item||'')+(a.who?'（'+esc(a.who)+'）':'')+(a.done?'':' <button class="minibtn" onclick="event.stopPropagation();settleAgencyClose('+i+')">結清</button>')+'</td><td style="text-align:right">'+a.amt+'</td><td>'+esc(timeOnly(a.time))+'</td></tr>';
+    var sel=window._selAgency&&window._selAgency.type===type&&window._selAgency.id===a.id;
+    rows+='<tr data-row onclick="selectAgencyRow(this,\''+type+'\',\''+a.id+'\')"'+(sel?' class="sel"':'')+'><td>'+esc(a.item||'')+(a.who?'（'+esc(a.who)+'）':'')+(a.done?'':' <button class="minibtn" onclick="event.stopPropagation();settleAgencyClose(\''+a.id+'\')">結清</button>')+'</td><td style="text-align:right">'+a.amt+'</td><td>'+esc(timeOnly(a.time))+'</td></tr>';
   });
   for(var k=n;k<4;k++)rows+='<tr><td>&nbsp;</td><td></td><td></td></tr>';
   return rows;
@@ -2407,11 +2460,11 @@ function depositRowsHtml(){
   var shift=lsGet('anx_shift',null);
   var since=shift?shift.time:todayStr();
   var rows='',n=0;
-  lsGet('anx_safe_deposits',[]).forEach(function(d,i){
+  allDeposits().forEach(function(d){
     if(since&&d.time<since)return;
     n++;
-    var sel=window._selDep===i;
-    rows+='<tr data-row onclick="selectDepRow(this,'+i+')"'+(sel?' class="sel"':'')+'><td>'+esc(d.who||'')+'</td><td style="text-align:right">'+d.amt+'</td><td>'+esc(timeOnly(d.time))+'</td></tr>';
+    var sel=window._selDep===d.id;
+    rows+='<tr data-row onclick="selectDepRow(this,\''+d.id+'\')"'+(sel?' class="sel"':'')+'><td>'+esc(d.who||'')+'</td><td style="text-align:right">'+d.amt+'</td><td>'+esc(timeOnly(d.time))+'</td></tr>';
   });
   for(var k=n;k<4;k++)rows+='<tr><td>&nbsp;</td><td></td><td></td></tr>';
   return rows;
@@ -2425,43 +2478,59 @@ function saveAgencyForm(type){
   var item=(($('agAddItem_'+type)||{}).value||'').trim();
   var amt=Math.max(0,Number(($('agAddAmt_'+type)||{}).value)||0);
   if(!item||!amt){alert('請填項目和金額。');return}
+  var rec={id:newId('AG'),type:type,who:'',item:item,amt:amt,done:true,time:timeStrS()};
   var list=lsGet('anx_agency',[]);
-  list.unshift({type:type,who:'',item:item,amt:amt,done:true,time:timeStrS()});
+  list.unshift(rec);
   lsSet('anx_agency',list);
+  postSheet({action:'saveAgency',id:rec.id,type:type,who:'',item:item,amt:amt,done:true,time:rec.time,device:deviceId()});
   renderShift();
 }
 function saveDepositForm(){
   var who=(($('depAddWho')||{}).value||'').trim()||'收銀員';
   var amt=Math.max(0,Number(($('depAddAmt')||{}).value)||0);
   if(!amt){alert('請填投庫金額。');return}
+  var rec={id:newId('DP'),who:who,amt:amt,time:timeStrS()};
   var list=lsGet('anx_safe_deposits',[]);
-  list.unshift({who:who,amt:amt,time:timeStrS()});
+  list.unshift(rec);
   lsSet('anx_safe_deposits',list);
+  postSheet({action:'saveDeposit',id:rec.id,who:who,amt:amt,time:rec.time,device:deviceId()});
   renderShift();
 }
 function delAgencySel(type){
   var sel=window._selAgency;
-  if(!sel||sel.type!==type){alert('請先點一列，再按刪除。');return}
-  var list=lsGet('anx_agency',[]);
-  if(!list[sel.idx])return;
-  if(!confirm('確定刪除「'+(list[sel.idx].item||'')+' '+list[sel.idx].amt+'」嗎？'))return;
-  list.splice(sel.idx,1);lsSet('anx_agency',list);
+  if(!sel||sel.type!==type||!sel.id){alert('請先點一列，再按刪除。');return}
+  var rec=null;
+  lsGet('anx_agency',[]).forEach(function(a){if(a.id===sel.id)rec=a});
+  if(!rec&&_sheetAgency)_sheetAgency.forEach(function(a){if(a.id===sel.id)rec=a});
+  if(!rec)return;
+  if(!confirm('確定刪除「'+(rec.item||'')+' '+rec.amt+'」嗎？'))return;
+  lsSet('anx_agency',lsGet('anx_agency',[]).filter(function(a){return a.id!==sel.id}));
+  if(_sheetAgency)_sheetAgency=_sheetAgency.filter(function(a){return a.id!==sel.id});
+  postSheet({action:'delAgency',id:sel.id});
   window._selAgency=null;
   renderShift();
 }
 function delDepositSel(){
-  var idx=window._selDep;
-  if(idx==null||idx<0){alert('請先點一列，再按刪除。');return}
-  var list=lsGet('anx_safe_deposits',[]);
-  if(!list[idx])return;
-  if(!confirm('確定刪除這筆投庫 '+list[idx].amt+' 嗎？'))return;
-  list.splice(idx,1);lsSet('anx_safe_deposits',list);
-  window._selDep=-1;
+  var id=window._selDep;
+  if(!id){alert('請先點一列，再按刪除。');return}
+  var rec=null;
+  lsGet('anx_safe_deposits',[]).forEach(function(d){if(d.id===id)rec=d});
+  if(!rec&&_sheetDeposits)_sheetDeposits.forEach(function(d){if(d.id===id)rec=d});
+  if(!rec)return;
+  if(!confirm('確定刪除這筆投庫 '+rec.amt+' 嗎？'))return;
+  lsSet('anx_safe_deposits',lsGet('anx_safe_deposits',[]).filter(function(d){return d.id!==id}));
+  if(_sheetDeposits)_sheetDeposits=_sheetDeposits.filter(function(d){return d.id!==id});
+  postSheet({action:'delDeposit',id:id});
+  window._selDep=null;
   renderShift();
 }
-function settleAgencyClose(i){
+function settleAgencyClose(id){
   var list=lsGet('anx_agency',[]);
-  if(list[i]){list[i].done=true;list[i].time=timeStrS();lsSet('anx_agency',list)}
+  var found=false;
+  list.forEach(function(a){if(a.id===id){a.done=true;a.time=timeStrS();found=true}});
+  if(found)lsSet('anx_agency',list);
+  if(_sheetAgency)_sheetAgency.forEach(function(a){if(a.id===id)a.done=true});
+  postSheet({action:'settleAgency',id:id,done:true});
   renderShift();
 }
 function setShiftTab(t){window._shiftTab=t;renderShift()}
@@ -2494,6 +2563,7 @@ function clearLocalClose(){
   lsSet('anx_close_history',[]);lsSet('anx_last_close',null);renderShift();
 }
 function renderShift(){
+  ensureIds();
   var shift=lsGet('anx_shift',null);
   var lc=lastClose();
   var floatVal=shift?shift.cash:(lc?lc.actual:0);
@@ -2545,7 +2615,9 @@ function renderShift(){
     :'<button style="flex:1;padding:14px;font-size:19px;background:#2fd6a3;color:#053b2a" onclick="openShiftUnified()">交班</button>';
   var footNote=shift
     ?''
-    :'<div class="note">還沒交班。營業本金已自動帶入前日打烊現金；右邊數完錢箱，誤差是 0 就按交班。</div>';
+    :(lc
+      ?'<div class="note">還沒交班。營業本金已自動帶入前日打烊現金 '+fmt(lc.actual)+'；右邊數完錢箱，誤差是 0 就按交班。</div>'
+      :'<div class="note">還沒交班，也沒有前日打烊紀錄。請填營業本金，或在右邊數完錢箱再按交班。</div>');
   var cancelBtn=shift
     ?'<div style="margin-top:8px;text-align:right"><button id="cancelShiftBtn" style="padding:6px 10px;font-size:13px;background:none;border:none;color:#888;text-decoration:underline" onclick="cancelShift()">取消開班（這班開錯了，不記帳）</button></div>'
     :'';
@@ -2568,6 +2640,8 @@ function cancelShift(){
     return;
   }
   window._cancelArmed=false;
+  var sh0=lsGet('anx_shift',null);
+  if(sh0&&sh0.shiftId)postSheet({action:'shiftStatus',id:sh0.shiftId,status:'已取消'});
   lsSet('anx_shift',null);
   window._closeCounted=null;
   window._closeQtys=null;
@@ -2585,7 +2659,10 @@ function openShiftUnified(){
     if(!reason){alert('實點跟營業本金差 '+c.diff+'，請先選差異原因。');return}
   }
   var note=(($('closeNote')||{}).value||'').trim();
-  lsSet('anx_shift',{user:u,cash:cash,time:timeStr(),prevClose:floatVal,openDiff:(c.anyQty?c.diff:0),openReason:reason,openNote:note});
+  var now=timeStr();
+  var sid=newId('SH');
+  lsSet('anx_shift',{user:u,cash:cash,time:now,prevClose:floatVal,openDiff:(c.anyQty?c.diff:0),openReason:reason,openNote:note,shiftId:sid});
+  postSheet({action:'saveShift',id:sid,user:u,cash:cash,time:now,prevClose:floatVal,openDiff:(c.anyQty?c.diff:0),openReason:reason,openNote:note,device:deviceId()});
   renderShift();
 }
 function closeShift(){
@@ -2617,6 +2694,7 @@ function closeShift(){
   if(APPS_SCRIPT_URL){
     fetch(APPS_SCRIPT_URL,{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify({action:'close',time:rec.time,user:rec.user,float:rec.float,cashSales:rec.cashSales,agIn:rec.agIn,agOut:rec.agOut,exp:rec.exp,expected:rec.expected,actual:rec.actual,diff:rec.diff,reason:rec.reason,note:rec.note,openDiff:rec.openDiff,openReason:rec.openReason})}).catch(function(){});
   }
+  if(shift.shiftId)postSheet({action:'shiftStatus',id:shift.shiftId,status:'已交班',closeTime:rec.time});
   lsSet('anx_safe_deposits',lsGet('anx_safe_deposits',[]).filter(function(d){return shift.time&&d.time<shift.time}));
   lsSet('anx_shift',null);
   window._cancelArmed=false;
@@ -2632,7 +2710,7 @@ function switchView(v,btn){
   if(btn)btn.classList.add('sel');
   if(v==='products')renderMgmt();
   if(v==='report')loadReport(false);
-  if(v==='shift')renderShift();
+  if(v==='shift'){renderShift();syncSheetData();}
 }
 function syncNote(){
   var n=$('syncNote');
